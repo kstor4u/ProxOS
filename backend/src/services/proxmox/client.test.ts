@@ -138,6 +138,28 @@ describe('ProxmoxClient', () => {
     expect(request).not.toHaveBeenCalled()
   })
 
+
+  it('reads Proxmox task status and bounded task logs', async () => {
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: { status: 'stopped', exitstatus: 'OK' } })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ n: 0, t: 'Starting VM' }, { n: 1, t: 'TASK OK' }] })))
+    const client = new ProxmoxClient(credentials, request, 8_000, allowedCidrs)
+    const upid = 'UPID:pve-1:00001234:00000001:00000001:qmstart:100:root@pam:'
+    await expect(client.getTaskStatus('pve-1', upid)).resolves.toMatchObject({ status: 'stopped', exitstatus: 'OK' })
+    await expect(client.getTaskLog('pve-1', upid, 0, 100)).resolves.toHaveLength(2)
+    expect(request.mock.calls.map(call => call[0])).toEqual([
+      'https://192.168.1.10:8006/api2/json/nodes/pve-1/tasks/' + encodeURIComponent(upid) + '/status',
+      'https://192.168.1.10:8006/api2/json/nodes/pve-1/tasks/' + encodeURIComponent(upid) + '/log?start=0&limit=100',
+    ])
+  })
+
+  it('rejects malformed task IDs and unsafe log pagination', () => {
+    const client = new ProxmoxClient(credentials, fetch, 8_000, allowedCidrs)
+    expect(() => client.getTaskStatus('pve-1', 'not-an-upid')).toThrow('Identifiant de tâche')
+    expect(() => client.getTaskLog('pve-1', 'UPID:pve-1:abc', 0, 501)).toThrow('Pagination')
+    expect(() => client.getTaskLog('bad/node', 'UPID:pve-1:abc')).toThrow('Pagination')
+  })
+
   it('transforms authentication failures into explicit errors', async () => {
     const request = vi.fn<typeof fetch>().mockResolvedValue(new Response('', { status: 401 }))
     const client = new ProxmoxClient(credentials, request, 8_000, allowedCidrs)
