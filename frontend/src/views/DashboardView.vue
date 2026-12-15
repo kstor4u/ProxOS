@@ -29,7 +29,8 @@ const guestConfig=ref<Record<string,string|number|boolean>>({}),guestConfigError
 const timeframe=ref<'hour'|'day'|'week'|'month'|'year'>('hour')
 const showForm=ref(false),loading=ref(false),testing=ref(false),error=ref(''),success=ref('')
 const guestActionLoading=ref(false),guestActionMessage=ref('')
-const activeTask=ref<TrackedTask|null>(null),taskState=ref<TaskState|null>(null),taskLog=ref<TaskLogEntry[]>([]),taskError=ref('')\nconst recentTasks=ref<TrackedTask[]>([]),tasksLoading=ref(false),tasksError=ref('')
+const activeTask=ref<TrackedTask|null>(null),taskState=ref<TaskState|null>(null),taskLog=ref<TaskLogEntry[]>([]),taskError=ref('')
+const recentTasks=ref<TrackedTask[]>([]),tasksLoading=ref(false),tasksError=ref('')
 let taskPollTimer: ReturnType<typeof setInterval> | undefined
 let refreshTimer: ReturnType<typeof setInterval> | undefined
 const form=ref({name:'',baseUrl:'https://',username:'root@pam',tokenId:'',tokenSecret:''})
