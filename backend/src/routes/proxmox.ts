@@ -6,6 +6,7 @@ import { requireAuth } from '../middleware/require-auth.js'
 import { requireAdmin } from '../middleware/require-admin.js'
 import { asyncHandler } from '../middleware/async-handler.js'
 import { ServerConnection } from '../models/ServerConnection.js'
+import { ProxmoxTask } from '../models/ProxmoxTask.js'
 import { decryptSecret, encryptSecret } from '../services/security/crypto.js'
 import { ProxmoxApiError, ProxmoxClient, type ProxmoxRrdTimeframe, type ProxmoxGuestType } from '../services/proxmox/client.js'
 import { ProxmoxTargetError, validateProxmoxBaseUrl } from '../services/proxmox/target.js'
@@ -158,6 +159,16 @@ proxmoxRouter.post('/servers/:id/guests/:node/:type/:vmid/actions', requireAdmin
     if (typeof upid !== 'string' || !/^UPID:[A-Za-z0-9._:@-]{1,240}$/.test(upid)) {
       throw new ProxmoxApiError('Proxmox a renvoyé un identifiant de tâche invalide.')
     }
+    await ProxmoxTask.create({
+      ownerId: req.session.userId,
+      serverId: connection._id,
+      node: req.params.node,
+      taskId: upid,
+      guestType: guestTypeResult.data,
+      vmid,
+      action,
+      status: 'running',
+    })
     await recordAuditEvent(req, {
       action: auditAction,
       targetType: 'guest',
@@ -168,6 +179,55 @@ proxmoxRouter.post('/servers/:id/guests/:node/:type/:vmid/actions', requireAdmin
     res.status(202).json({ accepted: true, taskId: upid, action })
   } catch (error) {
     const message = error instanceof ProxmoxApiError ? error.message : 'Impossible d’exécuter cette action Proxmox.'
+    res.status(502).json({ error: message })
+  }
+}))
+
+
+proxmoxRouter.get('/servers/:id/tasks/:taskId/status', asyncHandler(async (req, res) => {
+  if (!isValidObjectId(req.params.id)) { res.status(400).json({ error: 'Identifiant serveur invalide.' }); return }
+  const taskId = req.params.taskId
+  if (!/^UPID:[A-Za-z0-9._:@-]{1,240}$/.test(taskId)) { res.status(400).json({ error: 'Identifiant de tâche invalide.' }); return }
+  const task = await ProxmoxTask.findOne({ serverId: req.params.id, ownerId: req.session.userId, taskId })
+  if (!task) { res.status(404).json({ error: 'Tâche Proxmox introuvable.' }); return }
+  const connection = await ServerConnection.findOne({ _id: req.params.id, ownerId: req.session.userId }).select('+encryptedTokenSecret +encryptionIv +encryptionAuthTag')
+  if (!connection) { res.status(404).json({ error: 'Serveur introuvable.' }); return }
+  try {
+    const tokenSecret = decryptSecret({ ciphertext: connection.encryptedTokenSecret, iv: connection.encryptionIv, authTag: connection.encryptionAuthTag })
+    const client = new ProxmoxClient({ baseUrl: connection.baseUrl, username: connection.username, tokenId: connection.tokenId, tokenSecret }, fetch, 8_000, env.PROXMOX_ALLOWED_CIDRS)
+    const status = await client.getTaskStatus(task.node, task.taskId)
+    task.status = status.status
+    task.exitStatus = status.exitstatus ?? null
+    task.lastCheckedAt = new Date()
+    if (status.status === 'stopped' && !task.finishedAt) task.finishedAt = new Date()
+    await task.save()
+    res.setHeader('Cache-Control', 'no-store')
+    res.json({ task: { taskId: task.taskId, node: task.node, guestType: task.guestType, vmid: task.vmid, action: task.action, ...status, startedAt: task.startedAt, finishedAt: task.finishedAt } })
+  } catch (error) {
+    const message = error instanceof ProxmoxApiError ? error.message : 'État de la tâche indisponible.'
+    res.status(502).json({ error: message })
+  }
+}))
+
+proxmoxRouter.get('/servers/:id/tasks/:taskId/log', asyncHandler(async (req, res) => {
+  if (!isValidObjectId(req.params.id)) { res.status(400).json({ error: 'Identifiant serveur invalide.' }); return }
+  const taskId = req.params.taskId
+  if (!/^UPID:[A-Za-z0-9._:@-]{1,240}$/.test(taskId)) { res.status(400).json({ error: 'Identifiant de tâche invalide.' }); return }
+  const startResult = z.coerce.number().int().min(0).max(1000000).safeParse(req.query.start ?? 0)
+  const limitResult = z.coerce.number().int().min(1).max(500).safeParse(req.query.limit ?? 200)
+  if (!startResult.success || !limitResult.success) { res.status(400).json({ error: 'Pagination du journal invalide.' }); return }
+  const task = await ProxmoxTask.findOne({ serverId: req.params.id, ownerId: req.session.userId, taskId })
+  if (!task) { res.status(404).json({ error: 'Tâche Proxmox introuvable.' }); return }
+  const connection = await ServerConnection.findOne({ _id: req.params.id, ownerId: req.session.userId }).select('+encryptedTokenSecret +encryptionIv +encryptionAuthTag')
+  if (!connection) { res.status(404).json({ error: 'Serveur introuvable.' }); return }
+  try {
+    const tokenSecret = decryptSecret({ ciphertext: connection.encryptedTokenSecret, iv: connection.encryptionIv, authTag: connection.encryptionAuthTag })
+    const client = new ProxmoxClient({ baseUrl: connection.baseUrl, username: connection.username, tokenId: connection.tokenId, tokenSecret }, fetch, 8_000, env.PROXMOX_ALLOWED_CIDRS)
+    const log = await client.getTaskLog(task.node, task.taskId, startResult.data, limitResult.data)
+    res.setHeader('Cache-Control', 'no-store')
+    res.json({ log })
+  } catch (error) {
+    const message = error instanceof ProxmoxApiError ? error.message : 'Journal de la tâche indisponible.'
     res.status(502).json({ error: message })
   }
 }))
