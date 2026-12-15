@@ -139,6 +139,48 @@ export class ProxmoxClient {
     return payload.data
   }
 
+  private async put(path: string, form: URLSearchParams): Promise<void> {
+    let response: Response
+    try {
+      response = await this.request(`${this.baseUrl}/api2/json${path}`, {
+        method: 'PUT',
+        headers: {
+          Accept: 'application/json',
+          Authorization: this.authorization,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: form.toString(),
+        signal: AbortSignal.timeout(this.timeoutMs),
+        redirect: 'error',
+      })
+    } catch (error) {
+      if (error instanceof Error && error.name === 'TimeoutError') throw new ProxmoxApiError('Le serveur Proxmox ne répond pas dans le délai imparti.')
+      throw new ProxmoxApiError('Connexion au serveur Proxmox impossible.')
+    }
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) throw new ProxmoxApiError('Authentification refusée ou permissions API insuffisantes.', response.status)
+      throw new ProxmoxApiError(`Erreur renvoyée par Proxmox (HTTP ${response.status}).`, response.status)
+    }
+  }
+
+  updateGuestConfig(node: string, guestType: ProxmoxGuestType, vmid: number, config: { name?: string; hostname?: string; cores?: number; memory?: number; onboot?: boolean }): Promise<void> {
+    this.validateGuestTarget(node, guestType, vmid)
+    const allowed = guestType === 'qemu' ? ['name', 'cores', 'memory', 'onboot'] : ['hostname', 'cores', 'memory', 'onboot']
+    const entries = Object.entries(config).filter(([key, value]) => allowed.includes(key) && value !== undefined)
+    if (!entries.length || entries.length !== Object.keys(config).filter(key => (config as Record<string, unknown>)[key] !== undefined).length ||
+      (config.cores !== undefined && (!Number.isSafeInteger(config.cores) || config.cores < 1 || config.cores > 64)) ||
+      (config.memory !== undefined && (!Number.isSafeInteger(config.memory) || config.memory < (guestType === 'qemu' ? 512 : 256) || config.memory > 1048576)) ||
+      (config.name !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/.test(config.name)) ||
+      (config.hostname !== undefined && !/^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/.test(config.hostname)) ||
+      (config.onboot !== undefined && typeof config.onboot !== 'boolean') ||
+      (guestType === 'qemu' && config.hostname !== undefined) || (guestType === 'lxc' && config.name !== undefined)) {
+      throw new ProxmoxApiError('Paramètres de configuration de machine invalides.')
+    }
+    const form = new URLSearchParams()
+    for (const [key, value] of entries) form.set(key, String(value))
+    return this.put('/nodes/' + encodeURIComponent(node) + '/' + guestType + '/' + vmid + '/config', form)
+  }
+
   runGuestAction(node: string, guestType: ProxmoxGuestType, vmid: number, action: 'start' | 'shutdown' | 'reboot'): Promise<string> {
     if (!/^[A-Za-z0-9._-]{1,64}$/.test(node) || !Number.isSafeInteger(vmid) || vmid < 100 || !['qemu', 'lxc'].includes(guestType) || !['start', 'shutdown', 'reboot'].includes(action)) {
       throw new ProxmoxApiError('Identifiant ou action de machine Proxmox invalide.')

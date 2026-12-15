@@ -274,6 +274,42 @@ proxmoxRouter.get('/servers/:id/guests/:node/:type/:vmid/config', asyncHandler(a
   }
 }))
 
+proxmoxRouter.put('/servers/:id/guests/:node/:type/:vmid/config', requireAdmin, asyncHandler(async (req, res) => {
+  if (!isValidObjectId(req.params.id)) { res.status(400).json({ error: 'Identifiant serveur invalide.' }); return }
+  if (!/^[A-Za-z0-9._-]{1,64}$/.test(req.params.node)) { res.status(400).json({ error: 'Identifiant de nœud invalide.' }); return }
+  const typeResult = z.enum(['qemu', 'lxc']).safeParse(req.params.type)
+  if (!typeResult.success) { res.status(400).json({ error: 'Type de machine invalide.' }); return }
+  if (!/^[0-9]{1,10}$/.test(req.params.vmid) || !Number.isSafeInteger(Number(req.params.vmid)) || Number(req.params.vmid) < 100) {
+    res.status(400).json({ error: 'Identifiant de machine invalide.' }); return
+  }
+  const type = typeResult.data
+  const schema = type === 'qemu'
+    ? z.object({ name: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/).optional(), cores: z.number().int().min(1).max(64).optional(), memory: z.number().int().min(512).max(1048576).optional(), onboot: z.boolean().optional() }).strict()
+    : z.object({ hostname: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/).optional(), cores: z.number().int().min(1).max(64).optional(), memory: z.number().int().min(256).max(1048576).optional(), onboot: z.boolean().optional() }).strict()
+  const parsed = schema.safeParse(req.body)
+  if (!parsed.success || Object.keys(parsed.data ?? {}).length === 0) { res.status(400).json({ error: 'Paramètres de configuration invalides.' }); return }
+  const connection = await ServerConnection.findOne({ _id: req.params.id, ownerId: req.session.userId }).select('+encryptedTokenSecret +encryptionIv +encryptionAuthTag')
+  if (!connection) { res.status(404).json({ error: 'Serveur introuvable.' }); return }
+  try {
+    const tokenSecret = decryptSecret({ ciphertext: connection.encryptedTokenSecret, iv: connection.encryptionIv, authTag: connection.encryptionAuthTag })
+    const client = new ProxmoxClient({ baseUrl: connection.baseUrl, username: connection.username, tokenId: connection.tokenId, tokenSecret }, fetch, 8_000, env.PROXMOX_ALLOWED_CIDRS)
+    const guests = type === 'qemu' ? await client.getNodeQemu(req.params.node) : await client.getNodeLxc(req.params.node)
+    const guest = guests.find(item => item.vmid === Number(req.params.vmid))
+    if (!guest) { res.status(404).json({ error: 'Machine introuvable sur ce nœud.' }); return }
+    if (guest.status !== 'stopped') { res.status(409).json({ error: 'La machine doit être arrêtée avant toute modification.' }); return }
+    await client.updateGuestConfig(req.params.node, type, Number(req.params.vmid), parsed.data)
+    await recordAuditEvent(req, {
+      action: 'proxmox.guest.config.update', targetType: 'guest', targetId: req.params.vmid,
+      targetLabel: req.params.node + '/' + type + '/' + req.params.vmid,
+      details: { serverId: String(connection._id), fields: Object.keys(parsed.data).join(',') },
+    })
+    res.status(200).json({ updated: true })
+  } catch (error) {
+    const status = error && typeof error === 'object' && 'status' in error ? Number(error.status) : 502
+    res.status(status >= 400 && status < 500 ? status : 502).json({ error: error instanceof Error ? error.message : 'Modification de configuration impossible.' })
+  }
+}))
+
 proxmoxRouter.get('/servers/:id/guests/:node/:type/:vmid/rrd', asyncHandler(async (req, res) => {
   const timeframeResult = z.enum(['hour', 'day', 'week', 'month', 'year']).safeParse(req.query.timeframe ?? 'hour')
   if (!timeframeResult.success) { res.status(400).json({ error: 'Période historique invalide.' }); return }
