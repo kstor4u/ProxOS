@@ -5,6 +5,7 @@ import session from 'express-session'
 import MongoStore from 'connect-mongo'
 import { env } from './config/env.js'
 import { apiRouter } from './routes/index.js'
+import { errorHandler } from './middleware/error-handler.js'
 
 export const app = express()
 app.disable('x-powered-by')
@@ -41,3 +42,4 @@ app.use((req, res, next) => {
 })
 
 app.use('/api', apiRouter)
+app.use(errorHandler)
