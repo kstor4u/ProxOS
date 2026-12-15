@@ -87,7 +87,7 @@ authRouter.post('/login', authLimiter, async (req, res) => {
 })
 
 authRouter.get('/me', requireAuth, async (req, res) => {
-  const user = await User.findById(req.session.userId).select('email role').lean()
+  const user = await User.findById(req.session.userId).select('email role').exec()
   if (!user) {
     req.session.destroy(() => undefined)
     res.status(401).json({ error: 'Session invalide.' })
