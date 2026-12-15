@@ -27,7 +27,9 @@
 
 - [ ] Multi-server overview and resource aggregation
 - [ ] Notifications and configurable alerts
-- [ ] Backup and restore workflows\n- [x] Proxmox VM/CT snapshot listing, creation, deletion and rollback API with admin authorization, task tracking and audit trail
+- [x] Proxmox VM/CT backup inventory, creation and restore to a new VM/CT ID
+- [x] Proxmox VM/CT snapshot listing, creation, deletion and rollback API with admin authorization, task tracking and audit trail
 - [ ] More detailed storage and network management
+- [ ] Optional HIS adapter for explicitly supported workflows
 - [ ] Optional Telegram bot interface with Telegram-ID allowlist, role mapping, confirmation and audit
 - [ ] English localization
