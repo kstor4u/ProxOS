@@ -73,9 +73,12 @@ async function registerCreation(req: Parameters<Parameters<typeof asyncHandler>[
 
 proxmoxProvisioningRouter.get('/servers/:id/nodes/:node/provisioning-options', asyncHandler(async (req, res) => {
   try {
-    const node = nodeSchema.parse(req.params.node)
+    const parsedNode = nodeSchema.safeParse(req.params.node)
+    if (!parsedNode.success) { res.status(400).json({ error: 'Identifiant de nœud invalide.' }); return }
+    const node = parsedNode.data
     const { client } = await loadClient(req.params.id, req.session.userId!)
-    const storages = await client.getNodeStorage(node)
+    const [nodes, storages] = await Promise.all([client.getNodes(), client.getNodeStorage(node)])
+    if (!nodes.some(item => item.node === node)) { res.status(404).json({ error: 'Nœud Proxmox introuvable.' }); return }
     const usable = storages.filter(s => s.active !== 0 && s.enabled !== 0 && typeof s.content === 'string')
     const diskStorages = usable.filter(s => s.content!.split(',').some(c => c === 'images' || c === 'rootdir')).map(s => ({ storage: s.storage, content: s.content }))
     const templateStorages = usable.filter(s => s.content!.split(',').includes('vztmpl')).map(s => ({ storage: s.storage, content: s.content }))

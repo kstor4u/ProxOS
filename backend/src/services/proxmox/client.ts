@@ -327,7 +327,7 @@ export class ProxmoxClient {
     const templateMatch = /^([A-Za-z0-9][A-Za-z0-9._-]{0,63}):vztmpl\/[A-Za-z0-9._+/-]{1,220}\.tar\.(?:gz|zst|xz)$/.exec(config.template)
     if (!/^[A-Za-z0-9._-]{1,64}$/.test(node) || !Number.isSafeInteger(config.vmid) || config.vmid < 100 ||
       !/^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/.test(config.hostname) || !Number.isSafeInteger(config.cores) || config.cores < 1 || config.cores > 64 ||
-      !Number.isSafeInteger(config.memory) || config.memory < 256 || config.memory > 1048576 || !templateMatch ||
+      !Number.isSafeInteger(config.memory) || config.memory < 256 || config.memory > 1048576 || !templateMatch || /(?:^|\/)\.{1,2}(?:\/|$)/.test(config.template) ||
       !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(config.rootfsStorage) || !Number.isSafeInteger(config.diskSizeGb) || config.diskSizeGb < 2 || config.diskSizeGb > 4096 ||
       !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(config.bridge)) {
       throw new ProxmoxApiError('Paramètres de création de conteneur invalides.')
