@@ -181,6 +181,38 @@ export class ProxmoxClient {
     return this.put('/nodes/' + encodeURIComponent(node) + '/' + guestType + '/' + vmid + '/config', form)
   }
 
+  updateGuestNetworkConfig(node: string, guestType: ProxmoxGuestType, vmid: number, currentConfig: Record<string, unknown>, network: { bridge: string; firewall: boolean; vlanTag?: number | null }): Promise<void> {
+    this.validateGuestTarget(node, guestType, vmid)
+    if (!/^[A-Za-z0-9_.-]{1,64}$/.test(network.bridge) || typeof network.firewall !== 'boolean' ||
+      (network.vlanTag !== undefined && network.vlanTag !== null && (!Number.isSafeInteger(network.vlanTag) || network.vlanTag < 1 || network.vlanTag > 4094))) {
+      throw new ProxmoxApiError('Paramètres réseau invalides.')
+    }
+    const current = currentConfig.net0
+    if (typeof current !== 'string' || current.length > 2048 || /[\\r\\n]/.test(current)) {
+      throw new ProxmoxApiError('Interface réseau principale introuvable ou invalide.')
+    }
+    const parts = current.split(',')
+    const device = parts.shift()
+    if (!device || !/^[A-Za-z0-9_.=-]{1,128}$/.test(device)) throw new ProxmoxApiError('Modèle ou adresse MAC réseau invalide.')
+    const options = new Map<string, string>()
+    for (const part of parts) {
+      const separator = part.indexOf('=')
+      if (separator <= 0) continue
+      const key = part.slice(0, separator)
+      const value = part.slice(separator + 1)
+      if (/^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(key) && value.length <= 512) options.set(key, value)
+    }
+    options.set('bridge', network.bridge)
+    if (network.firewall) options.set('firewall', '1')
+    else options.delete('firewall')
+    if (network.vlanTag === undefined || network.vlanTag === null) options.delete('tag')
+    else options.set('tag', String(network.vlanTag))
+    const value = [device, ...Array.from(options, ([key, item]) => key + '=' + item)].join(',')
+    if (value.length > 2048) throw new ProxmoxApiError('Configuration réseau trop longue.')
+    const form = new URLSearchParams({ net0: value })
+    return this.put('/nodes/' + encodeURIComponent(node) + '/' + guestType + '/' + vmid + '/config', form)
+  }
+
   runGuestAction(node: string, guestType: ProxmoxGuestType, vmid: number, action: 'start' | 'shutdown' | 'reboot'): Promise<string> {
     if (!/^[A-Za-z0-9._-]{1,64}$/.test(node) || !Number.isSafeInteger(vmid) || vmid < 100 || !['qemu', 'lxc'].includes(guestType) || !['start', 'shutdown', 'reboot'].includes(action)) {
       throw new ProxmoxApiError('Identifiant ou action de machine Proxmox invalide.')

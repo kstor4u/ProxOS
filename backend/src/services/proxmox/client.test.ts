@@ -114,6 +114,26 @@ describe('ProxmoxClient', () => {
     expect(() => client.getGuestRrdData('pve-1', 'qemu', vmid, 'hour')).toThrow('Identifiant de machine')
   })
 
+  it('updates only the primary network bridge, firewall and VLAN while preserving other options', async () => {
+    const request = vi.fn<typeof fetch>().mockResolvedValue(new Response('{}'))
+    const client = new ProxmoxClient(credentials, request, 8_000, allowedCidrs)
+    await client.updateGuestNetworkConfig('pve-1', 'qemu', 100, {
+      net0: 'virtio=AA:BB:CC:DD:EE:FF,bridge=vmbr0,firewall=0,queues=4,tag=20',
+    }, { bridge: 'vmbr2', firewall: true, vlanTag: 30 })
+    expect(request).toHaveBeenCalledWith(
+      'https://192.168.1.10:8006/api2/json/nodes/pve-1/qemu/100/config',
+      expect.objectContaining({ method: 'PUT', body: 'net0=virtio%3DAA%3ABB%3ACC%3ADD%3AEE%3AFF%2Cqueues%3D4%2Cbridge%3Dvmbr2%2Cfirewall%3D1%2Ctag%3D30' }),
+    )
+  })
+
+  it('rejects invalid network settings and missing primary interfaces before making a request', () => {
+    const request = vi.fn<typeof fetch>()
+    const client = new ProxmoxClient(credentials, request, 8_000, allowedCidrs)
+    expect(() => client.updateGuestNetworkConfig('pve-1', 'qemu', 100, {}, { bridge: 'vmbr0', firewall: false })).toThrow('Interface réseau')
+    expect(() => client.updateGuestNetworkConfig('pve-1', 'qemu', 100, { net0: 'virtio=AA:BB:CC:DD:EE:FF' }, { bridge: 'bad/bridge', firewall: false })).toThrow('Paramètres réseau')
+    expect(request).not.toHaveBeenCalled()
+  })
+
   it('runs only the supported graceful guest lifecycle actions', async () => {
     const request = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(new Response(JSON.stringify({ data: 'UPID:pve-1:00001234:00000001:00000001:qmstart:100:root@pam:' })))
