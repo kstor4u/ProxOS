@@ -7,7 +7,7 @@ const proxmoxTaskSchema = new Schema({
   taskId: { type: String, required: true, maxlength: 255 },
   guestType: { type: String, enum: ['qemu', 'lxc'], required: true },
   vmid: { type: Number, required: true, min: 100 },
-  action: { type: String, enum: ['start', 'shutdown', 'reboot', 'snapshot-create', 'snapshot-delete', 'snapshot-rollback'], required: true },
+  action: { type: String, enum: ['start', 'shutdown', 'reboot', 'snapshot-create', 'snapshot-delete', 'snapshot-rollback', 'backup-create', 'backup-restore'], required: true },
   status: { type: String, enum: ['running', 'stopped', 'unknown'], default: 'running' },
   exitStatus: { type: String, maxlength: 255, default: null },
   startedAt: { type: Date, default: Date.now },

@@ -1,0 +1,178 @@
+import { Router } from 'express'
+import { isValidObjectId } from 'mongoose'
+import { z } from 'zod'
+import { env } from '../config/env.js'
+import { requireAuth } from '../middleware/require-auth.js'
+import { requireAdmin } from '../middleware/require-admin.js'
+import { asyncHandler } from '../middleware/async-handler.js'
+import { ServerConnection } from '../models/ServerConnection.js'
+import { ProxmoxTask } from '../models/ProxmoxTask.js'
+import { decryptSecret } from '../services/security/crypto.js'
+import { ProxmoxApiError, ProxmoxClient, type ProxmoxGuestType } from '../services/proxmox/client.js'
+import { recordAuditEvent } from '../services/audit/record.js'
+
+export const proxmoxBackupsRouter = Router()
+proxmoxBackupsRouter.use(requireAuth)
+
+const guestTypeSchema = z.enum(['qemu', 'lxc'])
+const storageSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/)
+const createSchema = z.object({ storage: storageSchema }).strict()
+const restoreSchema = z.object({
+  archive: z.string().min(1).max(512),
+  targetVmid: z.number().int().min(100).max(999999999),
+}).strict()
+
+async function loadTarget(serverId: string, ownerId: string, node: string, type: string, vmid: string) {
+  if (!isValidObjectId(serverId)) throw Object.assign(new Error('Identifiant serveur invalide.'), { status: 400 })
+  if (!/^[A-Za-z0-9._-]{1,64}$/.test(node)) throw Object.assign(new Error('Identifiant de nœud invalide.'), { status: 400 })
+  const guestType = guestTypeSchema.safeParse(type)
+  if (!guestType.success) throw Object.assign(new Error('Type de machine invalide.'), { status: 400 })
+  if (!/^[0-9]{1,10}$/.test(vmid) || !Number.isSafeInteger(Number(vmid)) || Number(vmid) < 100) {
+    throw Object.assign(new Error('Identifiant de machine invalide.'), { status: 400 })
+  }
+  const connection = await ServerConnection.findOne({ _id: serverId, ownerId }).select('+encryptedTokenSecret +encryptionIv +encryptionAuthTag')
+  if (!connection) throw Object.assign(new Error('Serveur introuvable.'), { status: 404 })
+  const tokenSecret = decryptSecret({ ciphertext: connection.encryptedTokenSecret, iv: connection.encryptionIv, authTag: connection.encryptionAuthTag })
+  const client = new ProxmoxClient({
+    baseUrl: connection.baseUrl, username: connection.username, tokenId: connection.tokenId, tokenSecret,
+  }, fetch, 8_000, env.PROXMOX_ALLOWED_CIDRS)
+  return { connection, client, guestType: guestType.data as ProxmoxGuestType, vmid: Number(vmid) }
+}
+
+function validUpid(value: unknown): value is string {
+  return typeof value === 'string' && /^UPID:[A-Za-z0-9._:@-]{1,240}$/.test(value)
+}
+
+function publicBackup(backup: { volid?: string; format?: string; size?: number; ctime?: number; vmid?: number; notes?: string }, storage: string) {
+  return {
+    volid: typeof backup.volid === 'string' ? backup.volid.slice(0, 512) : '',
+    storage,
+    format: typeof backup.format === 'string' ? backup.format.slice(0, 32) : undefined,
+    size: typeof backup.size === 'number' && Number.isFinite(backup.size) ? backup.size : undefined,
+    ctime: typeof backup.ctime === 'number' && Number.isFinite(backup.ctime) ? backup.ctime : undefined,
+    vmid: typeof backup.vmid === 'number' ? backup.vmid : undefined,
+    notes: typeof backup.notes === 'string' ? backup.notes.slice(0, 255) : undefined,
+  }
+}
+
+proxmoxBackupsRouter.get('/servers/:id/guests/:node/:type/:vmid/backups', asyncHandler(async (req, res) => {
+  try {
+    const target = await loadTarget(req.params.id, req.session.userId!, req.params.node, req.params.type, req.params.vmid)
+    const storages = await target.client.getNodeStorage(req.params.node)
+    const backupStorages = storages.filter((storage) =>
+      typeof storage.content === 'string' &&
+      storage.content.split(',').includes('backup') &&
+      storage.active !== 0 &&
+      storage.enabled !== 0 &&
+      /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(storage.storage),
+    )
+    const results = await Promise.all(backupStorages.map(async (storage) => {
+      try {
+        const backups = await target.client.getGuestBackups(req.params.node, target.guestType, target.vmid, storage.storage)
+        return backups.map((backup) => publicBackup(backup, storage.storage)).filter((backup) => backup.volid.length > 0)
+      } catch {
+        return []
+      }
+    }))
+    res.setHeader('Cache-Control', 'no-store')
+    res.json({
+      backupStorages: backupStorages.map((storage) => ({ storage: storage.storage })),
+      backups: results.flat().sort((a, b) => (b.ctime ?? 0) - (a.ctime ?? 0)),
+    })
+  } catch (error) {
+    const status = error && typeof error === 'object' && 'status' in error ? Number(error.status) : 502
+    res.status(status).json({ error: error instanceof Error ? error.message : 'Sauvegardes indisponibles.' })
+  }
+}))
+
+async function registerBackupTask(
+  req: Parameters<Parameters<typeof asyncHandler>[0]>[0],
+  target: Awaited<ReturnType<typeof loadTarget>>,
+  taskId: string,
+  action: 'backup-create' | 'backup-restore',
+  vmid: number,
+  details: Record<string, string | number | boolean>,
+) {
+  let trackingWarning = false
+  try {
+    await ProxmoxTask.create({
+      ownerId: req.session.userId,
+      serverId: target.connection._id,
+      node: req.params.node,
+      taskId,
+      guestType: target.guestType,
+      vmid,
+      action,
+      status: 'running',
+    })
+  } catch { trackingWarning = true }
+  await recordAuditEvent(req, {
+    action: action === 'backup-create' ? 'proxmox.backup.create' : 'proxmox.backup.restore',
+    targetType: 'guest',
+    targetId: String(vmid),
+    targetLabel: req.params.node + '/' + target.guestType + '/' + vmid,
+    details: { serverId: String(target.connection._id), taskId, ...details },
+  })
+  return trackingWarning
+}
+
+proxmoxBackupsRouter.post('/servers/:id/guests/:node/:type/:vmid/backups', requireAdmin, asyncHandler(async (req, res) => {
+  const parsed = createSchema.safeParse(req.body)
+  if (!parsed.success) { res.status(400).json({ error: 'Stockage de sauvegarde invalide.' }); return }
+  try {
+    const target = await loadTarget(req.params.id, req.session.userId!, req.params.node, req.params.type, req.params.vmid)
+    const storages = await target.client.getNodeStorage(req.params.node)
+    const storage = storages.find((item) =>
+      item.storage === parsed.data.storage &&
+      typeof item.content === 'string' &&
+      item.content.split(',').includes('backup') &&
+      item.active !== 0 &&
+      item.enabled !== 0,
+    )
+    if (!storage) { res.status(400).json({ error: 'Ce stockage ne permet pas les sauvegardes.' }); return }
+    const taskId = await target.client.createGuestBackup(req.params.node, target.guestType, target.vmid, storage.storage)
+    if (!validUpid(taskId)) throw new ProxmoxApiError('Proxmox a renvoyé un identifiant de tâche invalide.')
+    const trackingWarning = await registerBackupTask(req, target, taskId, 'backup-create', target.vmid, { storage: storage.storage })
+    res.status(202).json({ accepted: true, taskId, action: 'backup-create', trackingWarning })
+  } catch (error) {
+    const status = error && typeof error === 'object' && 'status' in error ? Number(error.status) : 502
+    res.status(status >= 400 && status < 500 ? status : 502).json({
+      error: error instanceof Error ? error.message : 'Création de sauvegarde impossible.',
+    })
+  }
+}))
+
+proxmoxBackupsRouter.post('/servers/:id/guests/:node/:type/:vmid/backups/restore', requireAdmin, asyncHandler(async (req, res) => {
+  const parsed = restoreSchema.safeParse(req.body)
+  if (!parsed.success) { res.status(400).json({ error: 'Paramètres de restauration invalides.' }); return }
+  try {
+    const target = await loadTarget(req.params.id, req.session.userId!, req.params.node, req.params.type, req.params.vmid)
+    const storage = parsed.data.archive.split(':', 1)[0] ?? ''
+    if (!storageSchema.safeParse(storage).success) { res.status(400).json({ error: 'Archive de sauvegarde invalide.' }); return }
+    const backups = await target.client.getGuestBackups(req.params.node, target.guestType, target.vmid, storage)
+    if (!backups.some((backup) => backup.volid === parsed.data.archive)) {
+      res.status(400).json({ error: 'Cette archive ne correspond pas à une sauvegarde de cette machine.' })
+      return
+    }
+    const [qemu, lxc] = await Promise.all([
+      target.client.getNodeQemu(req.params.node),
+      target.client.getNodeLxc(req.params.node),
+    ])
+    if ([...qemu, ...lxc].some((guest) => guest.vmid === parsed.data.targetVmid)) {
+      res.status(409).json({ error: 'Cet identifiant existe déjà sur le nœud. Choisis un nouvel ID.' })
+      return
+    }
+    const taskId = await target.client.restoreGuestBackup(req.params.node, target.guestType, parsed.data.archive, parsed.data.targetVmid)
+    if (!validUpid(taskId)) throw new ProxmoxApiError('Proxmox a renvoyé un identifiant de tâche invalide.')
+    const trackingWarning = await registerBackupTask(req, target, taskId, 'backup-restore', parsed.data.targetVmid, {
+      sourceVmid: target.vmid,
+      archive: parsed.data.archive,
+    })
+    res.status(202).json({ accepted: true, taskId, action: 'backup-restore', targetVmid: parsed.data.targetVmid, trackingWarning })
+  } catch (error) {
+    const status = error && typeof error === 'object' && 'status' in error ? Number(error.status) : 502
+    res.status(status >= 400 && status < 500 ? status : 502).json({
+      error: error instanceof Error ? error.message : 'Restauration de sauvegarde impossible.',
+    })
+  }
+}))

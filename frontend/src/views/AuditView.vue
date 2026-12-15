@@ -44,6 +44,8 @@ const actionLabels: Record<string, string> = {
   'proxmox.snapshot.create': 'Création snapshot',
   'proxmox.snapshot.delete': 'Suppression snapshot',
   'proxmox.snapshot.rollback': 'Restauration snapshot',
+  'proxmox.backup.create': 'Création sauvegarde',
+  'proxmox.backup.restore': 'Restauration sauvegarde',
 }
 
 function detailsLabel(event: AuditEvent) {

@@ -3,6 +3,7 @@ import { healthRouter } from './health.js'
 import { authRouter } from './auth.js'
 import { proxmoxRouter } from './proxmox.js'
 import { proxmoxSnapshotsRouter } from './proxmox-snapshots.js'
+import { proxmoxBackupsRouter } from './proxmox-backups.js'
 import { usersRouter } from './users.js'
 import { auditRouter } from './audit.js'
 
@@ -11,5 +12,6 @@ apiRouter.use('/health', healthRouter)
 apiRouter.use('/auth', authRouter)
 apiRouter.use('/proxmox', proxmoxRouter)
 apiRouter.use('/proxmox', proxmoxSnapshotsRouter)
+apiRouter.use('/proxmox', proxmoxBackupsRouter)
 apiRouter.use('/users', usersRouter)
 apiRouter.use('/audit', auditRouter)

@@ -15,6 +15,8 @@ export type AuditAction =
   | 'proxmox.snapshot.create'
   | 'proxmox.snapshot.delete'
   | 'proxmox.snapshot.rollback'
+  | 'proxmox.backup.create'
+  | 'proxmox.backup.restore'
 
 interface AuditLogRecord {
   actorId?: string
