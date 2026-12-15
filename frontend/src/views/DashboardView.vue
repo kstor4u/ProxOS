@@ -33,6 +33,8 @@ const configEditorOpen=ref(false),configSaving=ref(false),configSaveError=ref(''
 const configForm=ref({name:'',cores:2,memory:2048,onboot:false})
 const networkEditorOpen=ref(false),networkSaving=ref(false),networkSaveError=ref(''),networkSaveMessage=ref('')
 const networkForm=ref({bridge:'',firewall:false,vlanTag:''})
+const diskResizeOpen=ref(false),diskResizeSaving=ref(false),diskResizeError=ref(''),diskResizeMessage=ref('')
+const diskResizeForm=ref({disk:'',increaseGb:10})
 const timeframe=ref<'hour'|'day'|'week'|'month'|'year'>('hour')
 const showForm=ref(false),loading=ref(false),testing=ref(false),error=ref(''),success=ref('')
 const guestActionLoading=ref(false),guestActionMessage=ref('')
@@ -318,6 +320,33 @@ async function saveGuestNetwork(){
  }catch(e){networkSaveError.value=apiError(e,'Modification de la configuration réseau impossible.')}
  finally{networkSaving.value=false}
 }
+function availableResizeDisks(){
+ if(!selectedGuest.value)return []
+ const pattern=selectedGuest.value.type==='qemu'?/^(scsi|sata|virtio|ide)\\d+$/:/^(rootfs|mp\\d+)$/
+ return Object.entries(guestConfig.value).filter(([key,value])=>pattern.test(key)&&typeof value==='string'&&/size=\\d+(?:\\.\\d+)?[KMGTP]?(?:i?B)?(?:,|$)/i.test(value)&&!/(?:^|,)media=cdrom(?:,|$)/.test(value)).map(([key,value])=>({key,description:String(value)}))
+}
+function openDiskResize(){
+ if(!selectedGuest.value||selectedGuest.value.guest.status!=='stopped'||auth.user?.role!=='admin')return
+ diskResizeError.value='';diskResizeMessage.value=''
+ const disks=availableResizeDisks()
+ diskResizeForm.value={disk:disks[0]?.key??'',increaseGb:10}
+ diskResizeOpen.value=true
+}
+async function resizeGuestDisk(){
+ const guest=selectedGuest.value,serverId=selectedServer.value,f=diskResizeForm.value
+ if(!guest||!serverId||auth.user?.role!=='admin'||diskResizeSaving.value)return
+ if(!availableResizeDisks().some(disk=>disk.key===f.disk)||!Number.isSafeInteger(f.increaseGb)||f.increaseGb<1||f.increaseGb>2048){
+  diskResizeError.value='Choisis un disque existant et une augmentation comprise entre 1 et 2048 Go.';return
+ }
+ if(!window.confirm('Augmenter '+f.disk+' de '+f.increaseGb+' Go ? Cette opération est irréversible : ProxOS ne réduit jamais la capacité du disque. La machine doit rester arrêtée.'))return
+ diskResizeSaving.value=true;diskResizeError.value='';diskResizeMessage.value=''
+ try{
+  await api.put('/proxmox/servers/'+serverId+'/guests/'+encodeURIComponent(guest.node)+'/'+guest.type+'/'+guest.guest.vmid+'/disk/resize',{disk:f.disk,increaseGb:f.increaseGb})
+  diskResizeOpen.value=false;diskResizeMessage.value='Demande d’agrandissement envoyée. Vérifie ensuite le partitionnement et le système de fichiers dans la machine.'
+  await loadGuestConfig();await loadResources(true)
+ }catch(e){diskResizeError.value=apiError(e,'Agrandissement du disque impossible.')}
+ finally{diskResizeSaving.value=false}
+}
 function configLabel(key:string){return key.replace(/(\d+)/g,' $1').replace(/^./,letter=>letter.toUpperCase())}
 function toggleGuest(node:string,type:'qemu'|'lxc',guest:GuestInfo){
  if(selectedGuest.value?.node===node&&selectedGuest.value.type===type&&selectedGuest.value.guest.vmid===guest.vmid){selectedGuest.value=null;guestRrd.value=[];guestRrdError.value='';guestConfig.value={};guestConfigError.value='';snapshots.value=[];snapshotsError.value='';snapshots.value=[];snapshotsError.value='';return}
@@ -446,6 +475,19 @@ onUnmounted(()=>{if(refreshTimer)clearInterval(refreshTimer);stopTaskPolling()})
    </form>
   </div>
   <p v-if="networkSaveMessage" class="notice success-notice" role="status">{{networkSaveMessage}}</p>
+ </section>
+ <section v-if="auth.user?.role==='admin'&&selectedGuest.guest.status==='stopped'" class="snapshot-panel">
+  <div class="section-heading"><div><p class="eyebrow">STOCKAGE</p><h3>Agrandir un disque</h3></div><button class="text-button" :disabled="guestConfigLoading||diskResizeSaving||!availableResizeDisks().length" @click="openDiskResize">Configurer</button></div>
+  <p class="muted">Agrandissement uniquement, sans réduction. La machine doit être arrêtée. Après l’opération, étends également la partition et le système de fichiers dans l’invité si nécessaire.</p>
+  <p v-if="diskResizeMessage" class="notice success-notice" role="status">{{diskResizeMessage}}</p>
+  <div v-if="diskResizeOpen" class="panel provisioning-panel">
+   <form class="provisioning-form" @submit.prevent="resizeGuestDisk">
+    <label>Disque<select v-model="diskResizeForm.disk" required><option v-for="disk in availableResizeDisks()" :key="disk.key" :value="disk.key">{{disk.key}} — {{disk.description}}</option></select></label>
+    <label>Augmentation (Go)<input v-model.number="diskResizeForm.increaseGb" type="number" min="1" max="2048" step="1" required></label>
+    <p v-if="diskResizeError" class="notice error-notice" role="alert">{{diskResizeError}}</p>
+    <div class="guest-actions"><button class="primary-button" type="submit" :disabled="diskResizeSaving||!diskResizeForm.disk">{{diskResizeSaving?'Envoi…':'Agrandir le disque'}}</button><button class="text-button" type="button" :disabled="diskResizeSaving" @click="diskResizeOpen=false">Annuler</button></div>
+   </form>
+  </div>
  </section>
  <p v-if="guestConfigLoading" class="muted">Chargement de la configuration…</p>
  <p v-else-if="guestConfigError" class="muted">Configuration indisponible : {{guestConfigError}}</p>
