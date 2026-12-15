@@ -19,6 +19,8 @@ interface AuditLogRecord {
   targetLabel?: string
   details?: Record<string, string | number | boolean>
   ipAddress?: string
+  createdAt?: Date
+  updatedAt?: Date
 }
 
 const auditLogSchema = new Schema<AuditLogRecord>({
