@@ -1,0 +1,119 @@
+import { Router } from 'express'
+import argon2 from 'argon2'
+import { isValidObjectId } from 'mongoose'
+import { z } from 'zod'
+import { asyncHandler } from '../middleware/async-handler.js'
+import { requireAdmin } from '../middleware/require-admin.js'
+import { User } from '../models/User.js'
+
+export const usersRouter = Router()
+usersRouter.use(requireAdmin)
+
+const createUserSchema = z.object({
+  email: z.string().email().max(254).transform((value) => value.toLowerCase()),
+  password: z.string().min(12).max(128),
+  role: z.enum(['admin', 'user']).default('user'),
+}).strict()
+
+const roleSchema = z.object({ role: z.enum(['admin', 'user']) }).strict()
+
+function publicUser(user: { _id: unknown; email: string; role: 'admin' | 'user'; createdAt?: Date }) {
+  return {
+    id: String(user._id),
+    email: user.email,
+    role: user.role,
+    createdAt: user.createdAt,
+  }
+}
+
+usersRouter.get('/', asyncHandler(async (_req, res) => {
+  const users = await User.find({})
+    .select('email role createdAt')
+    .sort({ createdAt: 1 })
+    .lean()
+  res.setHeader('Cache-Control', 'no-store')
+  res.json({ users: users.map(publicUser) })
+}))
+
+usersRouter.post('/', asyncHandler(async (req, res) => {
+  const parsed = createUserSchema.safeParse(req.body)
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Email, mot de passe (12 caractères minimum) ou rôle invalide.' })
+    return
+  }
+
+  try {
+    const passwordHash = await argon2.hash(parsed.data.password, { type: argon2.argon2id })
+    const user = await User.create({
+      email: parsed.data.email,
+      passwordHash,
+      role: parsed.data.role,
+      isInitialAdmin: false,
+    })
+    res.status(201).json({ user: publicUser(user) })
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 11000) {
+      res.status(409).json({ error: 'Cette adresse email est déjà utilisée.' })
+      return
+    }
+    throw error
+  }
+}))
+
+usersRouter.patch('/:id/role', asyncHandler(async (req, res) => {
+  if (!isValidObjectId(req.params.id)) {
+    res.status(400).json({ error: 'Identifiant utilisateur invalide.' })
+    return
+  }
+  const parsed = roleSchema.safeParse(req.body)
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Rôle invalide.' })
+    return
+  }
+
+  const user = await User.findById(req.params.id)
+  if (!user) {
+    res.status(404).json({ error: 'Utilisateur introuvable.' })
+    return
+  }
+
+  if (user.role === 'admin' && parsed.data.role === 'user') {
+    const adminCount = await User.countDocuments({ role: 'admin' })
+    if (adminCount <= 1) {
+      res.status(409).json({ error: 'Impossible de rétrograder le dernier administrateur.' })
+      return
+    }
+  }
+
+  user.role = parsed.data.role
+  await user.save()
+  res.json({ user: publicUser(user) })
+}))
+
+usersRouter.delete('/:id', asyncHandler(async (req, res) => {
+  if (!isValidObjectId(req.params.id)) {
+    res.status(400).json({ error: 'Identifiant utilisateur invalide.' })
+    return
+  }
+  if (req.params.id === req.session.userId) {
+    res.status(409).json({ error: 'Tu ne peux pas supprimer ton propre compte administrateur.' })
+    return
+  }
+
+  const user = await User.findById(req.params.id)
+  if (!user) {
+    res.status(404).json({ error: 'Utilisateur introuvable.' })
+    return
+  }
+
+  if (user.role === 'admin') {
+    const adminCount = await User.countDocuments({ role: 'admin' })
+    if (adminCount <= 1) {
+      res.status(409).json({ error: 'Impossible de supprimer le dernier administrateur.' })
+      return
+    }
+  }
+
+  await user.deleteOne()
+  res.status(204).end()
+}))
