@@ -3,6 +3,7 @@ import { isValidObjectId } from 'mongoose'
 import { z } from 'zod'
 import { env } from '../config/env.js'
 import { requireAuth } from '../middleware/require-auth.js'
+import { requireAdmin } from '../middleware/require-admin.js'
 import { asyncHandler } from '../middleware/async-handler.js'
 import { ServerConnection } from '../models/ServerConnection.js'
 import { decryptSecret, encryptSecret } from '../services/security/crypto.js'
@@ -40,7 +41,7 @@ proxmoxRouter.get('/servers', asyncHandler(async (req, res) => {
   res.json({ servers: connections.map(publicConnection) })
 }))
 
-proxmoxRouter.post('/servers', asyncHandler(async (req, res) => {
+proxmoxRouter.post('/servers', requireAdmin, asyncHandler(async (req, res) => {
   const parsed = createSchema.safeParse(req.body)
   if (!parsed.success) {
     res.status(400).json({ error: 'Informations du serveur invalides.' })
@@ -78,7 +79,7 @@ proxmoxRouter.post('/servers', asyncHandler(async (req, res) => {
   }
 }))
 
-proxmoxRouter.delete('/servers/:id', asyncHandler(async (req, res) => {
+proxmoxRouter.delete('/servers/:id', requireAdmin, asyncHandler(async (req, res) => {
   if (!isValidObjectId(req.params.id)) {
     res.status(400).json({ error: 'Identifiant invalide.' })
     return
@@ -91,7 +92,7 @@ proxmoxRouter.delete('/servers/:id', asyncHandler(async (req, res) => {
   res.status(204).end()
 }))
 
-proxmoxRouter.post('/servers/:id/test', asyncHandler(async (req, res) => {
+proxmoxRouter.post('/servers/:id/test', requireAdmin, asyncHandler(async (req, res) => {
   if (!env.PROXMOX_TEST_ENDPOINT_ENABLED) {
     res.status(404).json({ error: 'Test de connexion désactivé dans la configuration.' })
     return
@@ -133,7 +134,7 @@ proxmoxRouter.post('/servers/:id/test', asyncHandler(async (req, res) => {
   }
 }))
 
-proxmoxRouter.post('/test-connection', asyncHandler(async (req, res) => {
+proxmoxRouter.post('/test-connection', requireAdmin, asyncHandler(async (req, res) => {
   if (!env.PROXMOX_TEST_ENDPOINT_ENABLED) {
     res.status(404).json({ error: 'Test de connexion désactivé dans la configuration.' })
     return
