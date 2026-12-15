@@ -6,3 +6,11 @@ export function getSocketUserId(
     ? userId
     : null
 }
+
+
+export async function hasActiveSocketUser(
+  userId: string,
+  exists: (id: string) => Promise<unknown>,
+): Promise<boolean> {
+  return Boolean(await exists(userId))
+}
