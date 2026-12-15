@@ -19,3 +19,15 @@ describe('getSocketUserId', () => {
     expect(getSocketUserId({ userId: '   ' })).toBeNull()
   })
 })
+
+
+
+describe('hasActiveSocketUser', () => {
+  it('accepts an existing account', async () => {
+    await expect(hasActiveSocketUser('user-123', async () => ({ _id: 'user-123' }))).resolves.toBe(true)
+  })
+
+  it('rejects a deleted account', async () => {
+    await expect(hasActiveSocketUser('user-123', async () => null)).resolves.toBe(false)
+  })
+})
