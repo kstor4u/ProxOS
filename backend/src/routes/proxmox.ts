@@ -310,6 +310,51 @@ proxmoxRouter.put('/servers/:id/guests/:node/:type/:vmid/config', requireAdmin, 
   }
 }))
 
+proxmoxRouter.put('/servers/:id/guests/:node/:type/:vmid/disk/resize', requireAdmin, asyncHandler(async (req, res) => {
+  if (!isValidObjectId(req.params.id)) { res.status(400).json({ error: 'Identifiant serveur invalide.' }); return }
+  if (!/^[A-Za-z0-9._-]{1,64}$/.test(req.params.node)) { res.status(400).json({ error: 'Identifiant de nœud invalide.' }); return }
+  const typeResult = z.enum(['qemu', 'lxc']).safeParse(req.params.type)
+  if (!typeResult.success) { res.status(400).json({ error: 'Type de machine invalide.' }); return }
+  if (!/^[0-9]{1,10}$/.test(req.params.vmid) || !Number.isSafeInteger(Number(req.params.vmid)) || Number(req.params.vmid) < 100) {
+    res.status(400).json({ error: 'Identifiant de machine invalide.' }); return
+  }
+  const parsed = z.object({
+    disk: z.string().min(1).max(16),
+    increaseGb: z.number().int().min(1).max(2048),
+  }).strict().safeParse(req.body)
+  if (!parsed.success) { res.status(400).json({ error: 'Paramètres d’agrandissement du disque invalides.' }); return }
+  const connection = await ServerConnection.findOne({ _id: req.params.id, ownerId: req.session.userId })
+    .select('+encryptedTokenSecret +encryptionIv +encryptionAuthTag')
+  if (!connection) { res.status(404).json({ error: 'Serveur introuvable.' }); return }
+  try {
+    const tokenSecret = decryptSecret({ ciphertext: connection.encryptedTokenSecret, iv: connection.encryptionIv, authTag: connection.encryptionAuthTag })
+    const client = new ProxmoxClient({ baseUrl: connection.baseUrl, username: connection.username, tokenId: connection.tokenId, tokenSecret }, fetch, 8_000, env.PROXMOX_ALLOWED_CIDRS)
+    const type = typeResult.data
+    const vmid = Number(req.params.vmid)
+    const guests = type === 'qemu' ? await client.getNodeQemu(req.params.node) : await client.getNodeLxc(req.params.node)
+    const guest = guests.find(item => item.vmid === vmid)
+    if (!guest) { res.status(404).json({ error: 'Machine introuvable sur ce nœud.' }); return }
+    if (guest.status !== 'stopped') { res.status(409).json({ error: 'La machine doit être arrêtée avant l’agrandissement du disque.' }); return }
+    const config = await client.getGuestConfig(req.params.node, type, vmid)
+    await client.resizeGuestDisk(req.params.node, type, vmid, parsed.data.disk, config, parsed.data.increaseGb)
+    let trackingWarning = false
+    let taskId: string | undefined
+    try {
+      // Proxmox resize may complete synchronously and return no UPID.
+      taskId = undefined
+    } catch { trackingWarning = true }
+    await recordAuditEvent(req, {
+      action: 'proxmox.guest.config.update', targetType: 'guest', targetId: req.params.vmid,
+      targetLabel: req.params.node + '/' + type + '/' + req.params.vmid,
+      details: { serverId: String(connection._id), disk: parsed.data.disk, increaseGb: parsed.data.increaseGb, operation: 'disk-grow' },
+    })
+    res.status(200).json({ resized: true, trackingWarning, ...(taskId ? { taskId } : {}) })
+  } catch (error) {
+    const status = error && typeof error === 'object' && 'status' in error ? Number(error.status) : 502
+    res.status(status >= 400 && status < 500 ? status : 502).json({ error: error instanceof Error ? error.message : 'Agrandissement du disque impossible.' })
+  }
+}))
+
 proxmoxRouter.put('/servers/:id/guests/:node/:type/:vmid/network', requireAdmin, asyncHandler(async (req, res) => {
   if (!isValidObjectId(req.params.id)) { res.status(400).json({ error: 'Identifiant serveur invalide.' }); return }
   if (!/^[A-Za-z0-9._-]{1,64}$/.test(req.params.node)) { res.status(400).json({ error: 'Identifiant de nœud invalide.' }); return }

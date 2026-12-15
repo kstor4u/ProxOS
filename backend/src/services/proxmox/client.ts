@@ -181,6 +181,19 @@ export class ProxmoxClient {
     return this.put('/nodes/' + encodeURIComponent(node) + '/' + guestType + '/' + vmid + '/config', form)
   }
 
+  resizeGuestDisk(node: string, guestType: ProxmoxGuestType, vmid: number, disk: string, currentConfig: Record<string, unknown>, increaseGb: number): Promise<void> {
+    this.validateGuestTarget(node, guestType, vmid)
+    const allowed = guestType === 'qemu' ? /^(scsi|sata|virtio|ide)\\d+$/ : /^(rootfs|mp\\d+)$/
+    const current = currentConfig[disk]
+    if (!allowed.test(disk) || typeof current !== 'string' || current.length > 2048 ||
+      /(?:^|,)media=cdrom(?:,|$)/.test(current) || !/(?:^|,)size=\\d+(?:\\.\\d+)?[KMGTP]?(?:i?B)?(?:,|$)/i.test(current) ||
+      !Number.isSafeInteger(increaseGb) || increaseGb < 1 || increaseGb > 2048) {
+      throw new ProxmoxApiError('Disque existant ou augmentation de capacité invalide.')
+    }
+    const form = new URLSearchParams({ disk, size: '+' + increaseGb + 'G' })
+    return this.put('/nodes/' + encodeURIComponent(node) + '/' + guestType + '/' + vmid + '/resize', form)
+  }
+
   updateGuestNetworkConfig(node: string, guestType: ProxmoxGuestType, vmid: number, currentConfig: Record<string, unknown>, network: { bridge: string; firewall: boolean; vlanTag?: number | null }): Promise<void> {
     this.validateGuestTarget(node, guestType, vmid)
     if (!/^[A-Za-z0-9_.-]{1,64}$/.test(network.bridge) || typeof network.firewall !== 'boolean' ||

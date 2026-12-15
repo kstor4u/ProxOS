@@ -114,6 +114,20 @@ describe('ProxmoxClient', () => {
     expect(() => client.getGuestRrdData('pve-1', 'qemu', vmid, 'hour')).toThrow('Identifiant de machine')
   })
 
+  it('only grows an existing supported disk using a positive Proxmox size increment', async () => {
+    const request = vi.fn<typeof fetch>().mockResolvedValue(new Response('{}'))
+    const client = new ProxmoxClient(credentials, request, 8_000, allowedCidrs)
+    await client.resizeGuestDisk('pve-1', 'qemu', 100, 'scsi0', { scsi0: 'local-lvm:vm-100-disk-0,size=32G' }, 5)
+    expect(request).toHaveBeenCalledWith(
+      'https://192.168.1.10:8006/api2/json/nodes/pve-1/qemu/100/resize',
+      expect.objectContaining({ method: 'PUT', body: 'disk=scsi0&size=%2B5G' }),
+    )
+    expect(() => client.resizeGuestDisk('pve-1', 'qemu', 100, 'ide2', { ide2: 'local:iso/test.iso,media=cdrom' }, 5)).toThrow('Disque existant')
+    expect(() => client.resizeGuestDisk('pve-1', 'lxc', 101, 'mp0', { mp0: 'local:subvol-101-disk-0' }, 5)).toThrow('Disque existant')
+    expect(() => client.resizeGuestDisk('pve-1', 'qemu', 100, 'scsi0', { scsi0: 'local-lvm:vm-100-disk-0,size=32G' }, 0)).toThrow('Disque existant')
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
   it('updates only the primary network bridge, firewall and VLAN while preserving other options', async () => {
     const request = vi.fn<typeof fetch>().mockResolvedValue(new Response('{}'))
     const client = new ProxmoxClient(credentials, request, 8_000, allowedCidrs)
