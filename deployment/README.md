@@ -1,5 +1,68 @@
 # Deployment
 
-The Compose file is an initial development-oriented baseline. Before production use, add TLS termination, authentication, persistent secret management, backups, network restrictions and hardened container settings.
+The Compose stack is a hardened single-host starting point, not a complete production platform. It keeps MongoDB private to the Compose network, does not publish the backend port, runs the API as the unprivileged Node user, adds health checks, and binds the frontend to host loopback.
 
-Create `backend/.env` from `backend/.env.example` before starting the stack. Do not commit the resulting file.
+## Requirements
+
+- Docker Engine with the Compose plugin
+- A dedicated host or VM for ProxOS
+- A reverse proxy or ingress that terminates HTTPS before exposing the UI
+
+## First installation
+
+1. Copy `backend/.env.example` to `backend/.env`.
+2. Generate independent secrets and set them in the environment file:
+
+   ```bash
+   openssl rand -base64 48
+   openssl rand -base64 32
+   ```
+
+   Use the first value for `SESSION_SECRET` and the second for `PROXOS_ENCRYPTION_KEY`. Keep both outside source control and store protected offline recovery copies.
+3. Set `NODE_ENV=production` and the exact public HTTPS origin in `FRONTEND_ORIGIN` (scheme and host, with a port only when non-standard).
+4. Set `MONGODB_URI=mongodb://mongodb:27017/proxos` for the Compose network.
+5. Set `PROXMOX_ALLOWED_CIDRS` to the narrowest management subnet or host ranges required. Do not leave it empty if Proxmox access is expected.
+6. Keep `BOOTSTRAP_ADMIN_ENABLED=false` by default. For first-run setup, enable it only for the protected initial setup window, create the first administrator, then immediately disable it and restart the backend.
+7. Start the stack from this directory:
+
+   ```bash
+   docker compose up -d --build
+   docker compose ps
+   docker compose logs --tail=100 backend frontend
+   ```
+
+The UI is available to a reverse proxy on `127.0.0.1:8080`. Configure that proxy to serve the exact origin configured in `FRONTEND_ORIGIN`, forward WebSocket upgrades for `/socket.io/`, and redirect HTTP to HTTPS. Do not expose the application over plain HTTP to an untrusted network. The backend is reachable only from the Compose network.
+
+## Backups and recovery
+
+Back up MongoDB and the encryption key together. Without the matching `PROXOS_ENCRYPTION_KEY`, encrypted Proxmox credentials cannot be recovered.
+
+Example logical backup (run from this directory):
+
+```bash
+mkdir -p backups
+docker compose exec -T mongodb mongodump --db proxos --archive --gzip > "backups/proxos-$(date +%F-%H%M%S).archive.gz"
+```
+
+Protect backup files as secrets: they contain user data, sessions, audit records, and encrypted infrastructure credentials. Copy them off-host and apply an appropriate retention policy.
+
+Example restore into a stopped application stack (this replaces data in the target database):
+
+```bash
+docker compose stop backend frontend
+gzip -dc backups/REPLACE_WITH_BACKUP.archive.gz | docker compose exec -T mongodb mongorestore --drop --archive --gzip
+docker compose start backend frontend
+```
+
+Test restore procedures on an isolated instance before relying on them. Keep a separate protected recovery copy of the exact encryption key and production environment settings. Do not put backups, `.env` files, or secret material in Git.
+
+## Operations
+
+- Check readiness with `docker compose ps`; backend health depends on MongoDB and the API health endpoint.
+- Review logs with `docker compose logs -f backend frontend mongodb`.
+- Update with `git pull` followed by `docker compose up -d --build`; take and verify a backup first.
+- Restrict outbound access from the ProxOS host/container to the required Proxmox management networks and infrastructure services.
+- Keep Docker, the host OS, MongoDB and Node base images patched. Pin image digests for environments that require reproducible deployments.
+- Monitor disk capacity, backup completion, container restarts and authentication failures.
+
+This baseline does not provide automated backup scheduling, off-site replication, disaster-recovery guarantees, or a full host firewall policy. Complete those controls and a security review before production use.
