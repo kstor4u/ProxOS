@@ -193,7 +193,7 @@ export class ProxmoxClient {
     }
     const parts = current.split(',')
     const device = parts.shift()
-    if (!device || !/^[A-Za-z0-9_.=-]{1,128}$/.test(device)) throw new ProxmoxApiError('Modèle ou adresse MAC réseau invalide.')
+    if (!device || !/^[A-Za-z0-9_:.-=]{1,128}$/.test(device)) throw new ProxmoxApiError('Modèle ou adresse MAC réseau invalide.')
     const options = new Map<string, string>()
     for (const part of parts) {
       const separator = part.indexOf('=')
