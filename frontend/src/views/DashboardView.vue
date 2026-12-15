@@ -29,6 +29,8 @@ const fetchedAt=ref(''),refreshing=ref(false),autoRefresh=ref(true),refreshSecon
 const selectedGuest=ref<{node:string;type:'qemu'|'lxc';guest:GuestInfo}|null>(null)
 const guestRrd=ref<RrdSample[]>([]),guestRrdError=ref(''),guestRrdLoading=ref(false)
 const guestConfig=ref<Record<string,string|number|boolean>>({}),guestConfigError=ref(''),guestConfigLoading=ref(false)
+const configEditorOpen=ref(false),configSaving=ref(false),configSaveError=ref(''),configSaveMessage=ref('')
+const configForm=ref({name:'',cores:2,memory:2048,onboot:false})
 const timeframe=ref<'hour'|'day'|'week'|'month'|'year'>('hour')
 const showForm=ref(false),loading=ref(false),testing=ref(false),error=ref(''),success=ref('')
 const guestActionLoading=ref(false),guestActionMessage=ref('')
@@ -261,6 +263,34 @@ async function runGuestAction(action:'start'|'shutdown'|'reboot'){
  }catch(e){error.value=apiError(e,'Action Proxmox impossible. Vérifie les permissions du token API.')}
  finally{guestActionLoading.value=false}
 }
+function openGuestConfigEditor(){
+ if(!selectedGuest.value||selectedGuest.value.guest.status!=='stopped'||auth.user?.role!=='admin')return
+ configSaveError.value='';configSaveMessage.value=''
+ configForm.value={
+  name:String(guestConfig.value[selectedGuest.value.type==='qemu'?'name':'hostname']??selectedGuest.value.guest.name??''),
+  cores:Number(guestConfig.value.cores??selectedGuest.value.guest.maxcpu??1),
+  memory:Number(guestConfig.value.memory??2048),
+  onboot:guestConfig.value.onboot===true||guestConfig.value.onboot===1||guestConfig.value.onboot==='1',
+ }
+ configEditorOpen.value=true
+}
+async function saveGuestConfig(){
+ const guest=selectedGuest.value,serverId=selectedServer.value
+ if(!guest||!serverId||auth.user?.role!=='admin'||configSaving.value)return
+ const f=configForm.value
+ if(!Number.isSafeInteger(f.cores)||f.cores<1||f.cores>64||!Number.isSafeInteger(f.memory)||f.memory<(guest.type==='qemu'?512:256)||f.memory>1048576||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/.test(f.name)){
+  configSaveError.value='Vérifie le nom, le nombre de cœurs et la mémoire.';return
+ }
+ if(!window.confirm('Appliquer la nouvelle configuration à '+(guest.guest.name||'la machine '+guest.guest.vmid)+' ? La machine doit rester arrêtée.'))return
+ configSaving.value=true;configSaveError.value='';configSaveMessage.value=''
+ try{
+  const payload=guest.type==='qemu'?{name:f.name,cores:f.cores,memory:f.memory,onboot:f.onboot}:{hostname:f.name,cores:f.cores,memory:f.memory,onboot:f.onboot}
+  await api.put('/proxmox/servers/'+serverId+'/guests/'+encodeURIComponent(guest.node)+'/'+guest.type+'/'+guest.guest.vmid+'/config',payload)
+  configEditorOpen.value=false;configSaveMessage.value='Configuration mise à jour et journalisée.'
+  await loadGuestConfig();await loadResources(true)
+ }catch(e){configSaveError.value=apiError(e,'Modification de la configuration impossible.')}
+ finally{configSaving.value=false}
+}
 function configLabel(key:string){return key.replace(/(\d+)/g,' $1').replace(/^./,letter=>letter.toUpperCase())}
 function toggleGuest(node:string,type:'qemu'|'lxc',guest:GuestInfo){
  if(selectedGuest.value?.node===node&&selectedGuest.value.type===type&&selectedGuest.value.guest.vmid===guest.vmid){selectedGuest.value=null;guestRrd.value=[];guestRrdError.value='';guestConfig.value={};guestConfigError.value='';snapshots.value=[];snapshotsError.value='';snapshots.value=[];snapshotsError.value='';return}
@@ -362,6 +392,20 @@ onUnmounted(()=>{if(refreshTimer)clearInterval(refreshTimer);stopTaskPolling()})
  </div>
  <p v-if="guestActionMessage" class="notice success-notice" role="status">{{guestActionMessage}}</p>
  <h3>Configuration</h3>
+ <div v-if="auth.user?.role==='admin'&&selectedGuest.guest.status==='stopped'" class="guest-actions"><button class="text-button" :disabled="guestConfigLoading" @click="openGuestConfigEditor">Modifier la configuration</button></div>
+ <p v-if="configSaveMessage" class="notice success-notice" role="status">{{configSaveMessage}}</p>
+ <div v-if="configEditorOpen&&auth.user?.role==='admin'" class="panel provisioning-panel">
+  <h3>Modifier {{selectedGuest.type==='qemu'?'la VM':'le conteneur'}} {{selectedGuest.guest.vmid}}</h3>
+  <p class="muted">Modification autorisée uniquement lorsque la machine est arrêtée. Les changements sont enregistrés dans le journal d’audit.</p>
+  <form class="provisioning-form" @submit.prevent="saveGuestConfig">
+   <label>{{selectedGuest.type==='qemu'?'Nom':'Hostname'}}<input v-model.trim="configForm.name" required maxlength="63" pattern="[A-Za-z0-9][A-Za-z0-9._-]*"></label>
+   <label>VCPU<input v-model.number="configForm.cores" type="number" min="1" max="64" step="1" required></label>
+   <label>RAM (MiB)<input v-model.number="configForm.memory" type="number" :min="selectedGuest.type==='qemu'?512:256" max="1048576" step="1" required></label>
+   <label class="toggle-label"><input v-model="configForm.onboot" type="checkbox"> Démarrer automatiquement avec le nœud</label>
+   <p v-if="configSaveError" class="notice error-notice" role="alert">{{configSaveError}}</p>
+   <div class="guest-actions"><button class="primary-button" type="submit" :disabled="configSaving">{{configSaving?'Enregistrement…':'Enregistrer'}}</button><button class="text-button" type="button" :disabled="configSaving" @click="configEditorOpen=false">Annuler</button></div>
+  </form>
+ </div>
  <p v-if="guestConfigLoading" class="muted">Chargement de la configuration…</p>
  <p v-else-if="guestConfigError" class="muted">Configuration indisponible : {{guestConfigError}}</p>
  <div v-else-if="Object.keys(guestConfig).length" class="guest-config-grid"><div v-for="(value,key) in guestConfig" :key="key" class="guest-config-item"><span>{{configLabel(String(key))}}</span><strong>{{value}}</strong></div></div>
