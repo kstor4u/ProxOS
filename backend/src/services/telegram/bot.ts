@@ -379,7 +379,7 @@ async function scanStorageAlerts(): Promise<void> {
                   const percent = Math.min(100, Math.round(storage.used / storage.total * 100))
                   const severity = percent >= 90 ? 'critical' : percent >= 80 ? 'warning' : 'normal'
                   const stateId = [String(user._id), String(server._id), node.node, storage.storage].join(':')
-                  const previous = await TelegramAlertState.findById(stateId).lean().exec()
+                  const previous = await TelegramAlertState.findById(stateId).lean().exec() as { severity?: 'normal' | 'warning' | 'critical' } | null
                   if (previous?.severity !== severity) {
                     if (severity === 'critical' || severity === 'warning') {
                       await sendMessage(subscription.telegramUserId,
