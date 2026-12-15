@@ -24,8 +24,8 @@ const credentialsSchema = z.object({
 const createSchema = credentialsSchema.extend({ name: z.string().trim().min(1).max(80) }).strict()
 
 function publicGuestConfig(config: Record<string, unknown>, type: ProxmoxGuestType) {
-  const qemuKeys = /^(name|cores|sockets|vcpus|memory|balloon|cpu|ostype|bios|machine|boot|bootdisk|onboot|agent|numa|scsihw|vga|tablet|hotplug|tags|efidisk0|tpmstate0|net\\d+|ide\\d+|sata\\d+|scsi\\d+|virtio\\d+|serial\\d+)$/
-  const lxcKeys = /^(hostname|arch|ostype|cores|cpulimit|cpuunits|memory|swap|rootfs|unprivileged|features|onboot|tty|console|protection|tags|startup|nameserver|searchdomain|mp\\d+|net\\d+)$/
+  const qemuKeys = /^(name|cores|sockets|vcpus|memory|balloon|cpu|ostype|bios|machine|boot|bootdisk|onboot|agent|numa|scsihw|vga|tablet|hotplug|tags|efidisk0|tpmstate0|net\d+|ide\d+|sata\d+|scsi\d+|virtio\d+|serial\d+)$/
+  const lxcKeys = /^(hostname|arch|ostype|cores|cpulimit|cpuunits|memory|swap|rootfs|unprivileged|features|onboot|tty|console|protection|tags|startup|nameserver|searchdomain|mp\d+|net\d+)$/
   const allowed = type === 'qemu' ? qemuKeys : lxcKeys
   return Object.fromEntries(Object.entries(config).filter(([key, value]) =>
     allowed.test(key) && (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'),
