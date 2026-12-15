@@ -23,7 +23,7 @@ const authLimiter = rateLimit({
 })
 
 authRouter.get('/setup-status', asyncHandler(async (_req, res) => {
-  const setupRequired = !(await User.exists())
+  const setupRequired = !(await User.exists({}))
   res.setHeader('Cache-Control', 'no-store')
   res.json({
     setupRequired,
