@@ -36,10 +36,10 @@ const activeTask=ref<TrackedTask|null>(null),taskState=ref<TaskState|null>(null)
 const recentTasks=ref<TrackedTask[]>([]),tasksLoading=ref(false),tasksError=ref('')
 const snapshots=ref<SnapshotInfo[]>([]),snapshotsLoading=ref(false),snapshotsError=ref(''),snapshotName=ref(''),snapshotDescription=ref(''),snapshotActionLoading=ref(false)
 const backups=ref<BackupInfo[]>([]),backupStorages=ref<BackupStorage[]>([]),backupStorage=ref(''),backupsLoading=ref(false),backupsError=ref(''),backupMessage=ref(''),backupActionLoading=ref(false),restoreTargetVmid=ref<number>(200)
-interface ProvisioningOptions { diskStorages:Array<{storage:string;content:string}>; templateStorages:Array<{storage:string}>; templates:Array<{volid:string;size?:number}> }
+interface ProvisioningOptions { diskStorages:Array<{storage:string;content:string}>; templateStorages:Array<{storage:string}>; templates:Array<{volid:string;size?:number}>; isos:Array<{volid:string;size?:number}>; isoStorages:Array<{storage:string}> }
 const showProvisioning=ref(false),provisioningLoading=ref(false),provisioningOptionsLoading=ref(false),provisioningError=ref(''),provisioningMessage=ref('')
-const provisioningOptions=ref<ProvisioningOptions>({diskStorages:[],templateStorages:[],templates:[]})
-const provisioningForm=ref({type:'qemu' as 'qemu'|'lxc',node:'',vmid:100,name:'',cores:2,memory:2048,diskSizeGb:32,storage:'',template:'',bridge:'vmbr0'})
+const provisioningOptions=ref<ProvisioningOptions>({diskStorages:[],templateStorages:[],templates:[],isos:[],isoStorages:[]})
+const provisioningForm=ref({type:'qemu' as 'qemu'|'lxc',node:'',vmid:100,name:'',cores:2,memory:2048,diskSizeGb:32,storage:'',template:'',iso:'',bridge:'vmbr0'})
 
 let taskPollTimer: ReturnType<typeof setInterval> | undefined
 let refreshTimer: ReturnType<typeof setInterval> | undefined
@@ -174,7 +174,7 @@ async function loadProvisioningOptions(){
 function openProvisioning(){
  if(!selectedServer.value||auth.user?.role!=='admin')return
  provisioningError.value='';provisioningMessage.value=''
- provisioningForm.value={type:'qemu',node:resources.value[0]?.node??'',vmid:100,name:'',cores:2,memory:2048,diskSizeGb:32,storage:'',template:'',bridge:'vmbr0'}
+ provisioningForm.value={type:'qemu',node:resources.value[0]?.node??'',vmid:100,name:'',cores:2,memory:2048,diskSizeGb:32,storage:'',template:'',iso:'',bridge:'vmbr0'}
  showProvisioning.value=true
  void loadProvisioningOptions()
 }
@@ -189,7 +189,7 @@ async function createProvisionedGuest(){
  provisioningLoading.value=true;provisioningError.value='';provisioningMessage.value=''
  try{
   const payload=f.type==='qemu'
-   ?{node:f.node,vmid:f.vmid,name:f.name,cores:f.cores,memory:f.memory,diskStorage:f.storage,diskSizeGb:f.diskSizeGb,bridge:f.bridge}
+   ?{node:f.node,vmid:f.vmid,name:f.name,cores:f.cores,memory:f.memory,diskStorage:f.storage,diskSizeGb:f.diskSizeGb,bridge:f.bridge,...(f.iso?{iso:f.iso}:{})}
    :{node:f.node,vmid:f.vmid,hostname:f.name,cores:f.cores,memory:f.memory,template:f.template,rootfsStorage:f.storage,diskSizeGb:f.diskSizeGb,bridge:f.bridge}
   const path='/proxmox/servers/'+selectedServer.value+'/guests/'+f.type
   const response=await api.post<{taskId:string;action:string;trackingWarning?:boolean}>(path,payload)
@@ -316,6 +316,7 @@ onUnmounted(()=>{if(refreshTimer)clearInterval(refreshTimer);stopTaskPolling()})
   <label>VCPU<input v-model.number="provisioningForm.cores" type="number" min="1" max="64" required></label>
   <label>RAM (MiB)<input v-model.number="provisioningForm.memory" type="number" :min="provisioningForm.type==='qemu'?512:256" max="1048576" required></label>
   <label>Disque (Go)<input v-model.number="provisioningForm.diskSizeGb" type="number" :min="provisioningForm.type==='qemu'?8:2" max="4096" required></label>
+  <label v-if="provisioningForm.type==='qemu'">Image ISO (facultatif)<select v-model="provisioningForm.iso"><option value="">Aucune ISO</option><option v-for="iso in provisioningOptions.isos" :key="iso.volid" :value="iso.volid">{{iso.volid}}</option></select></label>
   <label>Stockage<select v-model="provisioningForm.storage" required><option v-for="storage in provisioningOptions.diskStorages.filter(s=>s.content.split(',').includes(provisioningForm.type==='qemu'?'images':'rootdir'))" :key="storage.storage" :value="storage.storage">{{storage.storage}}</option></select></label>
   <label v-if="provisioningForm.type==='lxc'">Modèle système<select v-model="provisioningForm.template" required><option v-for="template in provisioningOptions.templates" :key="template.volid" :value="template.volid">{{template.volid}}</option></select></label>
   <label>Bridge réseau<input v-model.trim="provisioningForm.bridge" required maxlength="64" placeholder="vmbr0"></label>

@@ -27,6 +27,7 @@ const common = {
 const qemuSchema = z.object({
   ...common, memory: z.number().int().min(512).max(1048576), name: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/),
   diskStorage: storageSchema, diskSizeGb: z.number().int().min(8).max(4096),
+  iso: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}:iso\/[A-Za-z0-9][A-Za-z0-9._+-]{0,180}\.iso$/i).optional(),
 }).strict()
 const lxcSchema = z.object({
   ...common, hostname: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/),
@@ -82,11 +83,12 @@ proxmoxProvisioningRouter.get('/servers/:id/nodes/:node/provisioning-options', a
     const usable = storages.filter(s => s.active !== 0 && s.enabled !== 0 && typeof s.content === 'string')
     const diskStorages = usable.filter(s => s.content!.split(',').some(c => c === 'images' || c === 'rootdir')).map(s => ({ storage: s.storage, content: s.content }))
     const templateStorages = usable.filter(s => s.content!.split(',').includes('vztmpl')).map(s => ({ storage: s.storage, content: s.content }))
-    const templates = (await Promise.all(templateStorages.map(async s => {
+    const isoStorages = usable.filter(s => s.content!.split(',').includes('iso')).map(s => ({ storage: s.storage, content: s.content }))
+    const [templates, isos] = await Promise.all([Promise.all(templateStorages.map(async s => {
       try { return await client.getStorageContent(node, s.storage, 'vztmpl') } catch { return [] }
     }))).flat().filter(item => typeof item.volid === 'string' && /^([A-Za-z0-9][A-Za-z0-9._-]{0,63}):vztmpl\/[A-Za-z0-9._+/-]{1,220}\.tar\.(?:gz|zst|xz)$/.test(item.volid))
     res.setHeader('Cache-Control', 'no-store')
-    res.json({ diskStorages, templateStorages: templateStorages.map(s => ({ storage: s.storage })), templates: templates.map(t => ({ volid: t.volid, size: t.size })) })
+    res.json({ diskStorages, templateStorages: templateStorages.map(s => ({ storage: s.storage })), templates: templates.map(t => ({ volid: t.volid, size: t.size })), isoStorages: isoStorages.map(s => ({ storage: s.storage })), isos: isos.map(t => ({ volid: t.volid, size: t.size })) })
   } catch (error) {
     const status = error && typeof error === 'object' && 'status' in error ? Number(error.status) : 502
     res.status(status >= 400 && status < 500 ? status : 502).json({ error: error instanceof Error ? error.message : 'Options de création indisponibles.' })
@@ -103,6 +105,13 @@ proxmoxProvisioningRouter.post('/servers/:id/guests/qemu', requireAdmin, asyncHa
     if (!nodes.some(n => n.node === data.node)) { res.status(400).json({ error: 'Nœud Proxmox introuvable.' }); return }
     const storage = storages.find(s => s.storage === data.diskStorage && s.active !== 0 && s.enabled !== 0 && typeof s.content === 'string' && s.content.split(',').includes('images'))
     if (!storage) { res.status(400).json({ error: 'Stockage non compatible avec les disques VM.' }); return }
+    if (data.iso) {
+      const isoStorage = data.iso.split(':', 1)[0]!
+      const available = storages.some(s => s.storage === isoStorage && s.active !== 0 && s.enabled !== 0 && typeof s.content === 'string' && s.content.split(',').includes('iso'))
+      if (!available || !(await client.getStorageContent(data.node, isoStorage, 'iso')).some(item => item.volid === data.iso)) {
+        res.status(400).json({ error: 'Cette image ISO n’est pas disponible sur le nœud.' }); return
+      }
+    }
     await ensureVmidFree(client, data.vmid)
     const taskId = await client.createQemu(data.node, data)
     if (!validUpid(taskId)) throw new ProxmoxApiError('Proxmox a renvoyé un identifiant de tâche invalide.')

@@ -306,7 +306,7 @@ export class ProxmoxClient {
     return this.get<Array<{ volid: string; format?: string; size?: number }>>('/nodes/' + encodeURIComponent(node) + '/storage/' + encodeURIComponent(storage) + '/content?' + query.toString())
   }
 
-  createQemu(node: string, config: { vmid: number; name: string; cores: number; memory: number; diskStorage: string; diskSizeGb: number; bridge: string }): Promise<string> {
+  createQemu(node: string, config: { vmid: number; name: string; cores: number; memory: number; diskStorage: string; diskSizeGb: number; bridge: string; iso?: string }): Promise<string> {
     if (!/^[A-Za-z0-9._-]{1,64}$/.test(node) || !Number.isSafeInteger(config.vmid) || config.vmid < 100 ||
       !/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/.test(config.name) || !Number.isSafeInteger(config.cores) || config.cores < 1 || config.cores > 64 ||
       !Number.isSafeInteger(config.memory) || config.memory < 512 || config.memory > 1048576 ||
@@ -318,8 +318,9 @@ export class ProxmoxClient {
       vmid: String(config.vmid), name: config.name, cores: String(config.cores), sockets: '1',
       memory: String(config.memory), ostype: 'l26', scsihw: 'virtio-scsi-pci',
       scsi0: config.diskStorage + ':' + config.diskSizeGb, net0: 'virtio,bridge=' + config.bridge,
-      agent: '1', onboot: '0',
+      agent: '1', onboot: '0', boot: config.iso ? 'order=ide2;scsi0' : 'order=scsi0',
     })
+    if (config.iso) form.set('ide2', config.iso + ',media=cdrom')
     return this.post<string>('/nodes/' + encodeURIComponent(node) + '/qemu', form)
   }
 

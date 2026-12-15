@@ -246,6 +246,7 @@ describe('ProxmoxClient integration with a simulated API server', () => {
   it('lists LXC templates and submits validated QEMU/LXC creation form bodies', async () => {
     const received: Array<{ method: string; url: string; contentType?: string; body?: string }> = []
     const template = 'local:vztmpl/debian-12-standard_12.7-1_amd64.tar.zst'
+    const iso = 'local:iso/debian-12.5.0-amd64-netinst.iso'
     server = createServer((req, res) => {
       const chunks: Buffer[] = []
       req.on('data', (chunk: Buffer) => chunks.push(chunk))
@@ -254,6 +255,8 @@ describe('ProxmoxClient integration with a simulated API server', () => {
         res.setHeader('content-type', 'application/json')
         if (req.url === '/api2/json/nodes/pve-test/storage/local/content?content=vztmpl' && req.method === 'GET') {
           res.end(JSON.stringify({ data: [{ volid: template, format: 'tzst', size: 1024 }] }))
+        } else if (req.url === '/api2/json/nodes/pve-test/storage/local/content?content=iso' && req.method === 'GET') {
+          res.end(JSON.stringify({ data: [{ volid: iso, format: 'iso', size: 2048 }] }))
         } else if (req.url === '/api2/json/nodes/pve-test/qemu' && req.method === 'POST') {
           res.end(JSON.stringify({ data: 'UPID:pve-test:00001234:00000001:00000007:qmcreate:300:root@pam:' }))
         } else if (req.url === '/api2/json/nodes/pve-test/lxc' && req.method === 'POST') {
@@ -277,8 +280,9 @@ describe('ProxmoxClient integration with a simulated API server', () => {
     const client = new ProxmoxClient(credentials, request, 2_000, allowedCidrs)
 
     await expect(client.getStorageContent('pve-test', 'local', 'vztmpl')).resolves.toMatchObject([{ volid: template }])
+    await expect(client.getStorageContent('pve-test', 'local', 'iso')).resolves.toMatchObject([{ volid: iso }])
     await expect(client.createQemu('pve-test', {
-      vmid: 300, name: 'new-vm', cores: 4, memory: 4096, diskStorage: 'local-lvm', diskSizeGb: 40, bridge: 'vmbr0',
+      vmid: 300, name: 'new-vm', cores: 4, memory: 4096, diskStorage: 'local-lvm', diskSizeGb: 40, bridge: 'vmbr0', iso,
     })).resolves.toContain('UPID:')
     await expect(client.createLxc('pve-test', {
       vmid: 301, hostname: 'new-container', cores: 2, memory: 1024, template, rootfsStorage: 'local-lvm', diskSizeGb: 8, bridge: 'vmbr0',
@@ -286,14 +290,15 @@ describe('ProxmoxClient integration with a simulated API server', () => {
 
     expect(received.map(({ method, url }) => [method, url])).toEqual([
       ['GET', '/api2/json/nodes/pve-test/storage/local/content?content=vztmpl'],
+      ['GET', '/api2/json/nodes/pve-test/storage/local/content?content=iso'],
       ['POST', '/api2/json/nodes/pve-test/qemu'],
       ['POST', '/api2/json/nodes/pve-test/lxc'],
     ])
-    expect(received[1]).toMatchObject({
-      contentType: 'application/x-www-form-urlencoded',
-      body: 'vmid=300&name=new-vm&cores=4&sockets=1&memory=4096&ostype=l26&scsihw=virtio-scsi-pci&scsi0=local-lvm%3A40&net0=virtio%2Cbridge%3Dvmbr0&agent=1&onboot=0',
-    })
     expect(received[2]).toMatchObject({
+      contentType: 'application/x-www-form-urlencoded',
+      body: 'vmid=300&name=new-vm&cores=4&sockets=1&memory=4096&ostype=l26&scsihw=virtio-scsi-pci&scsi0=local-lvm%3A40&net0=virtio%2Cbridge%3Dvmbr0&agent=1&onboot=0&boot=order%3Dide2%3Bscsi0&ide2=local%3Aiso%2Fdebian-12.5.0-amd64-netinst.iso%2Cmedia%3Dcdrom',
+    })
+    expect(received[3]).toMatchObject({
       contentType: 'application/x-www-form-urlencoded',
       body: 'vmid=301&hostname=new-container&cores=2&memory=1024&ostemplate=local%3Avztmpl%2Fdebian-12-standard_12.7-1_amd64.tar.zst&rootfs=local-lvm%3A8&net0=name%3Deth0%2Cbridge%3Dvmbr0%2Cip%3Ddhcp&unprivileged=1&start=0&onboot=0',
     })
