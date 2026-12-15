@@ -9,6 +9,7 @@ import { ServerConnection } from '../models/ServerConnection.js'
 import { decryptSecret, encryptSecret } from '../services/security/crypto.js'
 import { ProxmoxApiError, ProxmoxClient } from '../services/proxmox/client.js'
 import { ProxmoxTargetError, validateProxmoxBaseUrl } from '../services/proxmox/target.js'
+import { recordAuditEvent } from '../services/audit/record.js'
 
 export const proxmoxRouter = Router()
 proxmoxRouter.use(requireAuth)
@@ -69,6 +70,7 @@ proxmoxRouter.post('/servers', requireAdmin, asyncHandler(async (req, res) => {
       encryptionIv: encrypted.iv,
       encryptionAuthTag: encrypted.authTag,
     })
+    await recordAuditEvent(req, { action: 'proxmox.server.create', targetType: 'server', targetId: String(connection._id), targetLabel: connection.name })
     res.status(201).json({ server: publicConnection(connection) })
   } catch (error) {
     if (error && typeof error === 'object' && 'code' in error && error.code === 11000) {
@@ -89,6 +91,7 @@ proxmoxRouter.delete('/servers/:id', requireAdmin, asyncHandler(async (req, res)
     res.status(404).json({ error: 'Serveur introuvable.' })
     return
   }
+  await recordAuditEvent(req, { action: 'proxmox.server.delete', targetType: 'server', targetId: req.params.id })
   res.status(204).end()
 }))
 
@@ -124,11 +127,13 @@ proxmoxRouter.post('/servers/:id/test', requireAdmin, asyncHandler(async (req, r
     connection.lastCheckedAt = new Date()
     connection.lastStatus = 'online'
     await connection.save()
+    await recordAuditEvent(req, { action: 'proxmox.server.test', targetType: 'server', targetId: String(connection._id), targetLabel: connection.name, details: { result: 'success' } })
     res.json({ connected: true, version: version.version, release: version.release, nodes })
   } catch (error) {
     connection.lastCheckedAt = new Date()
     connection.lastStatus = 'offline'
     await connection.save()
+    await recordAuditEvent(req, { action: 'proxmox.server.test', targetType: 'server', targetId: String(connection._id), targetLabel: connection.name, details: { result: 'failure' } })
     const message = error instanceof ProxmoxApiError ? error.message : 'Échec du test de connexion Proxmox.'
     res.status(502).json({ error: message })
   }
@@ -147,8 +152,10 @@ proxmoxRouter.post('/test-connection', requireAdmin, asyncHandler(async (req, re
   try {
     const client = new ProxmoxClient(parsed.data, fetch, 8_000, env.PROXMOX_ALLOWED_CIDRS)
     const [version, nodes] = await Promise.all([client.getVersion(), client.getNodes()])
+    await recordAuditEvent(req, { action: 'proxmox.server.test', targetType: 'server', targetLabel: parsed.data.baseUrl, details: { result: 'success', mode: 'unsaved' } })
     res.json({ connected: true, version: version.version, release: version.release, nodes })
   } catch (error) {
+    await recordAuditEvent(req, { action: 'proxmox.server.test', targetType: 'server', targetLabel: parsed.data.baseUrl, details: { result: 'failure', mode: 'unsaved' } })
     const message = error instanceof ProxmoxApiError ? error.message : 'Échec du test de connexion Proxmox.'
     res.status(502).json({ error: message })
   }
