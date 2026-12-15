@@ -23,6 +23,15 @@ const credentialsSchema = z.object({
 
 const createSchema = credentialsSchema.extend({ name: z.string().trim().min(1).max(80) }).strict()
 
+function publicGuestConfig(config: Record<string, unknown>, type: ProxmoxGuestType) {
+  const qemuKeys = /^(name|cores|sockets|vcpus|memory|balloon|cpu|ostype|bios|machine|boot|bootdisk|onboot|agent|numa|scsihw|vga|tablet|hotplug|tags|efidisk0|tpmstate0|net\\d+|ide\\d+|sata\\d+|scsi\\d+|virtio\\d+|serial\\d+)$/
+  const lxcKeys = /^(hostname|arch|ostype|cores|cpulimit|cpuunits|memory|swap|rootfs|unprivileged|features|onboot|tty|console|protection|tags|startup|nameserver|searchdomain|mp\\d+|net\\d+)$/
+  const allowed = type === 'qemu' ? qemuKeys : lxcKeys
+  return Object.fromEntries(Object.entries(config).filter(([key, value]) =>
+    allowed.test(key) && (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'),
+  ).map(([key, value]) => [key, typeof value === 'string' ? value.slice(0, 2048) : value]))
+}
+
 function publicConnection(connection: any) {
   return {
     id: String(connection._id),
@@ -117,6 +126,29 @@ proxmoxRouter.get('/servers/:id/resources', asyncHandler(async (req, res) => {
   } catch (error) {
     connection.lastCheckedAt = new Date(); connection.lastStatus = 'offline'; await connection.save()
     const message = error instanceof ProxmoxApiError ? error.message : 'Impossible de récupérer les ressources Proxmox.'
+    res.status(502).json({ error: message })
+  }
+}))
+
+proxmoxRouter.get('/servers/:id/guests/:node/:type/:vmid/config', asyncHandler(async (req, res) => {
+  if (!isValidObjectId(req.params.id)) { res.status(400).json({ error: 'Identifiant serveur invalide.' }); return }
+  if (!/^[A-Za-z0-9._-]{1,64}$/.test(req.params.node)) { res.status(400).json({ error: 'Identifiant de nœud invalide.' }); return }
+  const guestTypeResult = z.enum(['qemu', 'lxc']).safeParse(req.params.type)
+  if (!guestTypeResult.success) { res.status(400).json({ error: 'Type de machine invalide.' }); return }
+  if (!/^[0-9]{1,10}$/.test(req.params.vmid) || !Number.isSafeInteger(Number(req.params.vmid)) || Number(req.params.vmid) < 100) {
+    res.status(400).json({ error: 'Identifiant de machine invalide.' }); return
+  }
+  const connection = await ServerConnection.findOne({ _id: req.params.id, ownerId: req.session.userId })
+    .select('+encryptedTokenSecret +encryptionIv +encryptionAuthTag')
+  if (!connection) { res.status(404).json({ error: 'Serveur introuvable.' }); return }
+  try {
+    const tokenSecret = decryptSecret({ ciphertext: connection.encryptedTokenSecret, iv: connection.encryptionIv, authTag: connection.encryptionAuthTag })
+    const client = new ProxmoxClient({ baseUrl: connection.baseUrl, username: connection.username, tokenId: connection.tokenId, tokenSecret }, fetch, 8_000, env.PROXMOX_ALLOWED_CIDRS)
+    const config = await client.getGuestConfig(req.params.node, guestTypeResult.data, Number(req.params.vmid))
+    res.setHeader('Cache-Control', 'no-store')
+    res.json({ config: publicGuestConfig(config, guestTypeResult.data), fetchedAt: new Date().toISOString() })
+  } catch (error) {
+    const message = error instanceof ProxmoxApiError ? error.message : 'Configuration de cette machine indisponible.'
     res.status(502).json({ error: message })
   }
 }))
