@@ -184,6 +184,18 @@ proxmoxRouter.post('/servers/:id/guests/:node/:type/:vmid/actions', requireAdmin
 }))
 
 
+proxmoxRouter.get('/servers/:id/tasks', asyncHandler(async (req, res) => {
+  if (!isValidObjectId(req.params.id)) { res.status(400).json({ error: 'Identifiant serveur invalide.' }); return }
+  const limitResult = z.coerce.number().int().min(1).max(50).safeParse(req.query.limit ?? 20)
+  if (!limitResult.success) { res.status(400).json({ error: 'Limite de tâches invalide.' }); return }
+  const connection = await ServerConnection.findOne({ _id: req.params.id, ownerId: req.session.userId }).select('_id')
+  if (!connection) { res.status(404).json({ error: 'Serveur introuvable.' }); return }
+  const tasks = await ProxmoxTask.find({ serverId: connection._id, ownerId: req.session.userId })
+    .sort({ createdAt: -1 }).limit(limitResult.data).select('taskId node guestType vmid action status exitStatus startedAt finishedAt createdAt').lean()
+  res.setHeader('Cache-Control', 'no-store')
+  res.json({ tasks })
+}))
+
 proxmoxRouter.get('/servers/:id/tasks/:taskId/status', asyncHandler(async (req, res) => {
   if (!isValidObjectId(req.params.id)) { res.status(400).json({ error: 'Identifiant serveur invalide.' }); return }
   const taskId = req.params.taskId
