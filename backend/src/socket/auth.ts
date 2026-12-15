@@ -1,5 +1,10 @@
+export interface SocketSession {
+  userId?: string
+  sessionVersion?: number
+}
+
 export function getSocketUserId(
-  session: { userId?: string } | undefined,
+  session: SocketSession | undefined,
 ): string | null {
   const userId = session?.userId
   return typeof userId === 'string' && userId.trim().length > 0
@@ -7,10 +12,11 @@ export function getSocketUserId(
     : null
 }
 
-
 export async function hasActiveSocketUser(
   userId: string,
-  exists: (id: string) => Promise<unknown>,
+  sessionVersion: number,
+  findUser: (id: string) => Promise<{ sessionVersion?: number } | null | undefined>,
 ): Promise<boolean> {
-  return Boolean(await exists(userId))
+  const user = await findUser(userId)
+  return Boolean(user && (user.sessionVersion ?? 0) === sessionVersion)
 }
