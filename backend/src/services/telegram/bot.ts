@@ -114,6 +114,24 @@ async function showStatus(chatId: number, user: TelegramUser, serverId: string) 
   await sendMessage(chatId, 'Proxmox VE ' + version.version + '\n' + (lines.join('\n') || 'Aucun nœud.'))
 }
 
+async function listStorage(chatId: number, user: TelegramUser, serverId: string) {
+  const { client } = await loadClient(serverId, String(user._id))
+  const nodes = await client.getNodes()
+  const lines: string[] = []
+  for (const node of nodes) {
+    const storage = await client.getNodeStorage(node.node)
+    lines.push(node.node + ':')
+    for (const item of storage) {
+      const usage = item.total > 0 ? Math.min(100, Math.round(item.used / item.total * 100)) : null
+      const state = usage === null ? 'indisponible' : usage >= 90 ? 'CRITIQUE' : usage >= 80 ? 'à surveiller' : 'normal'
+      const used = item.used >= 0 ? (item.used / 1024 ** 3).toFixed(1) + ' Gio' : '—'
+      const total = item.total > 0 ? (item.total / 1024 ** 3).toFixed(1) + ' Gio' : '—'
+      lines.push(item.storage + ' · ' + state + ' · ' + (usage === null ? '—' : usage + '%') + ' · ' + used + ' / ' + total)
+    }
+  }
+  await sendMessage(chatId, lines.join('\n').slice(0, 3900) || 'Aucun stockage trouvé.')
+}
+
 async function listGuests(chatId: number, user: TelegramUser, serverId: string) {
   const { client } = await loadClient(serverId, String(user._id))
   const nodes = await client.getNodes()
@@ -255,6 +273,7 @@ async function processMessage(update: TelegramUpdate): Promise<void> {
           '/servers — serveurs associés\n' +
           '/status SERVER_ID — état du cluster\n' +
           '/vms SERVER_ID — inventaire VM/CT\n' +
+          '/storage SERVER_ID — capacité des stockages et alertes\n' +
           '/tasks SERVER_ID — tâches récentes\n' +
           '/startvm SERVER_ID NODE qemu|lxc VMID — démarrer (admin)\n' +
           '/shutdownvm SERVER_ID NODE qemu|lxc VMID — arrêt propre (admin)\n' +
@@ -270,6 +289,10 @@ async function processMessage(update: TelegramUpdate): Promise<void> {
       case '/vms':
         if (!args[0]) { await sendMessage(message.chat.id, 'Syntaxe : /vms SERVER_ID'); break }
         await listGuests(message.chat.id, user, args[0])
+        break
+      case '/storage':
+        if (!args[0]) { await sendMessage(message.chat.id, 'Syntaxe : /storage SERVER_ID'); break }
+        await listStorage(message.chat.id, user, args[0])
         break
       case '/tasks':
         if (!args[0]) { await sendMessage(message.chat.id, 'Syntaxe : /tasks SERVER_ID'); break }
