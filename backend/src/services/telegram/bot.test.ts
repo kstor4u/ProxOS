@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseTelegramCommand } from './bot.js'
+import { parseTelegramCommand } from './commands.js'
 
 describe('Telegram command parsing', () => {
   it('parses commands and arguments', () => {

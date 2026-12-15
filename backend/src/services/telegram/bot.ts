@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { isValidObjectId } from 'mongoose'
 import { env } from '../../config/env.js'
+import { parseTelegramCommand } from './commands.js'
 import { User } from '../../models/User.js'
 import { ServerConnection } from '../../models/ServerConnection.js'
 import { ProxmoxTask } from '../../models/ProxmoxTask.js'
@@ -39,11 +40,6 @@ const pendingActions = new Map<string, PendingAction>()
 const lastCommandAt = new Map<number, number>()
 const stateId = 'telegram-polling'
 let polling = false
-
-export function parseTelegramCommand(text: string): { command: string; args: string[] } {
-  const [rawCommand = '', ...args] = text.trim().split(/\s+/)
-  return { command: rawCommand.split('@')[0]?.toLowerCase() ?? '', args }
-}
 
 async function telegramApi<T>(method: string, payload: Record<string, unknown>): Promise<T> {
   const response = await fetch('https://api.telegram.org/bot' + env.TELEGRAM_BOT_TOKEN + '/' + method, {
@@ -303,7 +299,8 @@ async function processMessage(update: TelegramUpdate): Promise<void> {
 }
 
 async function pollTelegram(): Promise<void> {
-  let offset = (await TelegramBotState.findById(stateId).lean().exec())?.offset ?? 0
+  const savedState = await TelegramBotState.findById(stateId).lean().exec() as { offset?: number } | null
+  let offset = savedState?.offset ?? 0
   while (polling) {
     try {
       const updates = await telegramApi<TelegramUpdate[]>('getUpdates', {
