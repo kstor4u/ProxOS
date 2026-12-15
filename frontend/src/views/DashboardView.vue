@@ -15,7 +15,7 @@ interface Server { id: string; name: string; baseUrl: string; lastStatus: 'unkno
 interface GuestInfo { vmid: number; name?: string; status: string; cpu?: number; maxcpu?: number; mem?: number; maxmem?: number; disk?: number; maxdisk?: number; uptime?: number }
 interface StorageInfo { storage: string; type?: string; active?: number; enabled?: number; used?: number; total?: number; avail?: number }
 interface RrdSample { time: number; cpu?: number; memused?: number; memtotal?: number; netin?: number; netout?: number }
-interface TaskLogEntry { n: number; t: string }
+interface TaskLogEntry { n: number; t: string }\ninterface SnapshotInfo { name: string; snaptime?: number; description?: string; vmstate?: boolean; parent?: string }
 interface TrackedTask { serverId: string; taskId: string; node: string; vmid: number; action: string; guestType?: 'qemu'|'lxc'; status?: 'running'|'stopped'|'unknown'; exitStatus?: string; startedAt?: string; finishedAt?: string; createdAt?: string }
 interface TaskState { status: 'running' | 'stopped' | 'unknown'; exitstatus?: string; startedAt?: string; finishedAt?: string }
 interface ResourceNode { node: string; status: string; maxcpu?: number; details?: { cpu?: number; uptime?: number; memory?: { used?: number; total?: number } }; qemu: GuestInfo[]; lxc: GuestInfo[]; storage: StorageInfo[]; rrd: RrdSample[]; rrdError?: string }
@@ -30,7 +30,7 @@ const timeframe=ref<'hour'|'day'|'week'|'month'|'year'>('hour')
 const showForm=ref(false),loading=ref(false),testing=ref(false),error=ref(''),success=ref('')
 const guestActionLoading=ref(false),guestActionMessage=ref('')
 const activeTask=ref<TrackedTask|null>(null),taskState=ref<TaskState|null>(null),taskLog=ref<TaskLogEntry[]>([]),taskError=ref('')
-const recentTasks=ref<TrackedTask[]>([]),tasksLoading=ref(false),tasksError=ref('')
+const recentTasks=ref<TrackedTask[]>([]),tasksLoading=ref(false),tasksError=ref('')\nconst snapshots=ref<SnapshotInfo[]>([]),snapshotsLoading=ref(false),snapshotsError=ref(''),snapshotName=ref(''),snapshotDescription=ref(''),snapshotActionLoading=ref(false)
 let taskPollTimer: ReturnType<typeof setInterval> | undefined
 let refreshTimer: ReturnType<typeof setInterval> | undefined
 const form=ref({name:'',baseUrl:'https://',username:'root@pam',tokenId:'',tokenSecret:''})
@@ -67,6 +67,39 @@ async function loadGuestConfig(){
   if(selectedServer.value===serverId&&selectedGuest.value?.node===guest.node&&selectedGuest.value.guest.vmid===guest.guest.vmid&&selectedGuest.value.type===guest.type)guestConfigLoading.value=false
  }
 }
+async function loadSnapshots(){
+ if(!selectedServer.value||!selectedGuest.value)return
+ const serverId=selectedServer.value,guest=selectedGuest.value
+ const isCurrent=()=>selectedServer.value===serverId&&selectedGuest.value?.node===guest.node&&selectedGuest.value?.type===guest.type&&selectedGuest.value?.guest.vmid===guest.guest.vmid
+ snapshotsLoading.value=true;snapshotsError.value=''
+ try{
+  const path='/proxmox/servers/'+serverId+'/guests/'+encodeURIComponent(guest.node)+'/'+guest.type+'/'+guest.guest.vmid+'/snapshots'
+  const r=await api.get<{snapshots:SnapshotInfo[]}>(path)
+  if(isCurrent())snapshots.value=r.data.snapshots??[]
+ }catch(e){if(isCurrent())snapshotsError.value=apiError(e,'Impossible de charger les snapshots.')}
+ finally{if(isCurrent())snapshotsLoading.value=false}
+}
+async function runSnapshotAction(action:'create'|'delete'|'rollback',name?:string){
+ if(!selectedServer.value||!selectedGuest.value||auth.user?.role!=='admin'||snapshotActionLoading.value)return
+ const guest=selectedGuest.value,serverId=selectedServer.value
+ const label=guest.guest.name||(guest.type==='qemu'?'VM ':'CT ')+guest.guest.vmid
+ if(action!=='create'&&!window.confirm((action==='delete'?'Supprimer définitivement le snapshot ':'Restaurer le snapshot '+(name??'')+' de ')+label+' ?'))return
+ if(action==='create'&&!/^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(snapshotName.value.trim())){snapshotsError.value='Nom invalide : 1 à 40 caractères, lettres, chiffres, point, tiret ou soulignement.';return}
+ snapshotActionLoading.value=true;snapshotsError.value=''
+ try{
+  const base='/proxmox/servers/'+serverId+'/guests/'+encodeURIComponent(guest.node)+'/'+guest.type+'/'+guest.guest.vmid+'/snapshots'
+  let r
+  if(action==='create')r=await api.post<{taskId:string;action:string;trackingWarning?:boolean}>(base,{name:snapshotName.value.trim(),description:snapshotDescription.value.trim()||undefined})
+  else if(action==='delete')r=await api.delete<{taskId:string;action:string;trackingWarning?:boolean}>(base+'/'+encodeURIComponent(name??''))
+  else r=await api.post<{taskId:string;action:string;trackingWarning?:boolean}>(base+'/'+encodeURIComponent(name??'')+'/rollback')
+  if(action==='create'){snapshotName.value='';snapshotDescription.value=''}
+  watchTask({serverId,taskId:r.data.taskId,node:guest.node,vmid:guest.guest.vmid,guestType:guest.type,action:r.data.action})
+  if(r.data.trackingWarning)snapshotsError.value='Opération lancée, mais le suivi local n’a pas pu être enregistré.'
+  void loadRecentTasks(serverId)
+  void loadSnapshots()
+ }catch(e){snapshotsError.value=apiError(e,'Opération de snapshot impossible.')}
+ finally{snapshotActionLoading.value=false}
+}
 async function loadRecentTasks(serverId=selectedServer.value){
  if(!serverId)return
  tasksLoading.value=true;tasksError.value=''
@@ -85,7 +118,7 @@ async function loadRecentTasks(serverId=selectedServer.value){
 function selectRecentTask(task:TrackedTask){
  watchTask({...task,serverId:selectedServer.value})
 }
-function taskActionLabel(action:string){return action==='start'?'Démarrage':action==='shutdown'?'Arrêt propre':'Redémarrage'}
+function taskActionLabel(action:string){return action==='start'?'Démarrage':action==='shutdown'?'Arrêt propre':action==='reboot'?'Redémarrage':action==='snapshot-create'?'Création snapshot':action==='snapshot-delete'?'Suppression snapshot':action==='snapshot-rollback'?'Restauration snapshot':action}
 function taskStatusLabel(status?:string){return status==='running'?'En cours':status==='stopped'?'Terminée':status==='unknown'?'Inconnu':'Non vérifié'}
 function stopTaskPolling(){if(taskPollTimer){clearInterval(taskPollTimer);taskPollTimer=undefined}}
 async function refreshTask(){
@@ -102,7 +135,7 @@ async function refreshTask(){
   taskLog.value=logResponse.data.log??[]
   recentTasks.value=recentTasks.value.map(item=>item.taskId===task.taskId?{...item,...statusResponse.data.task}:item)
   taskError.value=''
-  if(taskState.value.status==='stopped')stopTaskPolling()
+  if(taskState.value.status==='stopped'){stopTaskPolling();if(task.action.startsWith('snapshot-')&&selectedGuest.value?.guest.vmid===task.vmid)void loadSnapshots()}
  }catch(e){if(activeTask.value?.taskId===task.taskId)taskError.value=apiError(e,'Suivi de la tâche indisponible.')}
 }
 function watchTask(task:TrackedTask){
@@ -129,8 +162,8 @@ async function runGuestAction(action:'start'|'shutdown'|'reboot'){
 }
 function configLabel(key:string){return key.replace(/(\d+)/g,' $1').replace(/^./,letter=>letter.toUpperCase())}
 function toggleGuest(node:string,type:'qemu'|'lxc',guest:GuestInfo){
- if(selectedGuest.value?.node===node&&selectedGuest.value.type===type&&selectedGuest.value.guest.vmid===guest.vmid){selectedGuest.value=null;guestRrd.value=[];guestRrdError.value='';guestConfig.value={};guestConfigError.value='';return}
- selectedGuest.value={node,type,guest};void loadGuestRrd();void loadGuestConfig()
+ if(selectedGuest.value?.node===node&&selectedGuest.value.type===type&&selectedGuest.value.guest.vmid===guest.vmid){selectedGuest.value=null;guestRrd.value=[];guestRrdError.value='';guestConfig.value={};guestConfigError.value='';snapshots.value=[];snapshotsError.value='';snapshots.value=[];snapshotsError.value='';return}
+ selectedGuest.value={node,type,guest};snapshots.value=[];snapshotsError.value='';void loadGuestRrd();void loadGuestConfig();void loadSnapshots()
 }
 async function loadResources(silent=false) {
  if(!selectedServer.value||refreshing.value)return
@@ -151,7 +184,7 @@ async function loadResources(silent=false) {
  } catch(e) { if(!silent)error.value=apiError(e,'Impossible de récupérer les ressources Proxmox.') }
  finally {refreshing.value=false}
 }
-function selectServer(id:string){stopTaskPolling();activeTask.value=null;taskState.value=null;taskLog.value=[];taskError.value='';recentTasks.value=[];tasksError.value='';selectedServer.value=id;resources.value=[];selectedGuest.value=null;guestRrd.value=[];guestRrdError.value='';guestConfig.value={};guestConfigError.value='';if(id){void loadResources();void loadRecentTasks(id)}}
+function selectServer(id:string){stopTaskPolling();activeTask.value=null;taskState.value=null;taskLog.value=[];taskError.value='';recentTasks.value=[];tasksError.value='';selectedServer.value=id;resources.value=[];selectedGuest.value=null;guestRrd.value=[];guestRrdError.value='';guestConfig.value={};guestConfigError.value='';snapshots.value=[];snapshotsError.value='';if(id){void loadResources();void loadRecentTasks(id)}}
 function bytes(v?:number){if(v===undefined)return'—';const u=['o','Ko','Mo','Go','To'];let n=v,i=0;while(n>=1024&&i<u.length-1){n/=1024;i++}return n.toFixed(1)+' '+u[i]}
 function percent(v?:number,t?:number){return v!==undefined&&t?Math.min(100,Math.round(v/t*100)):0}
 async function addServer(){error.value='';success.value='';loading.value=true;try{const r=await api.post<{server:Server}>('/proxmox/servers',form.value);servers.value.unshift(r.data.server);form.value={name:'',baseUrl:'https://',username:'root@pam',tokenId:'',tokenSecret:''};showForm.value=false;selectServer(r.data.server.id);success.value='Serveur enregistré. Le secret est chiffré côté serveur.'}catch(e){error.value=apiError(e,'Impossible d’enregistrer ce serveur.')}finally{loading.value=false}}
@@ -211,6 +244,26 @@ onUnmounted(()=>{if(refreshTimer)clearInterval(refreshTimer);stopTaskPolling()})
  <p v-else-if="guestConfigError" class="muted">Configuration indisponible : {{guestConfigError}}</p>
  <div v-else-if="Object.keys(guestConfig).length" class="guest-config-grid"><div v-for="(value,key) in guestConfig" :key="key" class="guest-config-item"><span>{{configLabel(String(key))}}</span><strong>{{value}}</strong></div></div>
  <p v-else class="muted">Aucun paramètre de configuration disponible.</p>
+ <section class="snapshot-panel">
+  <div class="section-heading"><div><p class="eyebrow">PROTECTION</p><h3>Snapshots</h3></div><button class="text-button" :disabled="snapshotsLoading||snapshotActionLoading" @click="loadSnapshots">{{snapshotsLoading?'Chargement…':'Actualiser'}}</button></div>
+  <p v-if="snapshotsError" class="notice error-notice">{{snapshotsError}}</p>
+  <p v-else-if="snapshotsLoading&&!snapshots.length" class="muted">Chargement des snapshots…</p>
+  <p v-else-if="!snapshots.length" class="muted">Aucun snapshot pour cette machine.</p>
+  <div v-else class="task-history-list">
+   <div v-for="snapshot in snapshots" :key="snapshot.name" class="task-history-row">
+    <span><strong>{{snapshot.name}}</strong><small>{{snapshot.snaptime?new Date(snapshot.snaptime*1000).toLocaleString():'Date inconnue'}}<template v-if="snapshot.description"> · {{snapshot.description}}</template></small></span>
+    <span v-if="auth.user?.role==='admin'" class="guest-actions">
+     <button class="text-button" :disabled="snapshotActionLoading" @click="runSnapshotAction('rollback',snapshot.name)">Restaurer</button>
+     <button class="danger-button" :disabled="snapshotActionLoading" @click="runSnapshotAction('delete',snapshot.name)">Supprimer</button>
+    </span>
+   </div>
+  </div>
+  <form v-if="auth.user?.role==='admin'" class="snapshot-create" @submit.prevent="runSnapshotAction('create')">
+   <label>Nom du snapshot<input v-model.trim="snapshotName" required maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,39}" placeholder="avant-mise-a-jour"></label>
+   <label>Description<input v-model.trim="snapshotDescription" maxlength="255" placeholder="Optionnelle"></label>
+   <button class="primary-button" type="submit" :disabled="snapshotActionLoading||!snapshotName.trim()">{{snapshotActionLoading?'Opération…':'Créer un snapshot'}}</button>
+  </form>
+ </section>
  <h3>Historique de la machine</h3><p v-if="guestRrdLoading" class="muted">Chargement des métriques…</p><p v-else-if="guestRrdError" class="muted">Historique indisponible : {{guestRrdError}}</p><VChart v-else-if="guestRrd.length" class="resource-chart" :option="chartOption(guestRrd)" autoresize /><p v-else class="muted">Aucune mesure historique disponible pour cette machine sur cette période.</p>
 </div>
 </article></div>
