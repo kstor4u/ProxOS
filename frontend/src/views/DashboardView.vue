@@ -12,7 +12,7 @@ import { api, apiError } from '../services/api'
 use([CanvasRenderer, LineChart, GridComponent, LegendComponent, TooltipComponent])
 
 interface Server { id: string; name: string; baseUrl: string; lastStatus: 'unknown' | 'online' | 'offline' }
-interface GuestInfo { vmid: number; name?: string; status: string; mem?: number; maxmem?: number }
+interface GuestInfo { vmid: number; name?: string; status: string; cpu?: number; maxcpu?: number; mem?: number; maxmem?: number; disk?: number; maxdisk?: number; uptime?: number }
 interface StorageInfo { storage: string; type?: string; active?: number; enabled?: number; used?: number; total?: number; avail?: number }
 interface RrdSample { time: number; cpu?: number; memused?: number; memtotal?: number; netin?: number; netout?: number }
 interface ResourceNode { node: string; status: string; maxcpu?: number; details?: { cpu?: number; uptime?: number; memory?: { used?: number; total?: number } }; qemu: GuestInfo[]; lxc: GuestInfo[]; storage: StorageInfo[]; rrd: RrdSample[]; rrdError?: string }
