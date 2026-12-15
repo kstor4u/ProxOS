@@ -31,6 +31,8 @@ const guestRrd=ref<RrdSample[]>([]),guestRrdError=ref(''),guestRrdLoading=ref(fa
 const guestConfig=ref<Record<string,string|number|boolean>>({}),guestConfigError=ref(''),guestConfigLoading=ref(false)
 const configEditorOpen=ref(false),configSaving=ref(false),configSaveError=ref(''),configSaveMessage=ref('')
 const configForm=ref({name:'',cores:2,memory:2048,onboot:false})
+const networkEditorOpen=ref(false),networkSaving=ref(false),networkSaveError=ref(''),networkSaveMessage=ref('')
+const networkForm=ref({bridge:'',firewall:false,vlanTag:''})
 const timeframe=ref<'hour'|'day'|'week'|'month'|'year'>('hour')
 const showForm=ref(false),loading=ref(false),testing=ref(false),error=ref(''),success=ref('')
 const guestActionLoading=ref(false),guestActionMessage=ref('')
@@ -291,6 +293,31 @@ async function saveGuestConfig(){
  }catch(e){configSaveError.value=apiError(e,'Modification de la configuration impossible.')}
  finally{configSaving.value=false}
 }
+function openGuestNetworkEditor(){
+ if(!selectedGuest.value||selectedGuest.value.guest.status!=='stopped'||auth.user?.role!=='admin')return
+ const raw=String(guestConfig.value.net0??'')
+ const options=raw.split(',').slice(1)
+ const value=(key:string)=>options.find(option=>option.startsWith(key+'='))?.slice(key.length+1)??''
+ networkSaveError.value='';networkSaveMessage.value=''
+ networkForm.value={bridge:value('bridge'),firewall:value('firewall')==='1',vlanTag:value('tag')}
+ networkEditorOpen.value=true
+}
+async function saveGuestNetwork(){
+ const guest=selectedGuest.value,serverId=selectedServer.value
+ if(!guest||!serverId||auth.user?.role!=='admin'||networkSaving.value)return
+ const f=networkForm.value
+ if(!/^[A-Za-z0-9_.-]{1,64}$/.test(f.bridge)|| (f.vlanTag!==''&&(!/^\\d+$/.test(f.vlanTag)||Number(f.vlanTag)<1||Number(f.vlanTag)>4094))){
+  networkSaveError.value='Bridge invalide ou VLAN hors plage (1 à 4094).';return
+ }
+ if(!window.confirm('Appliquer le bridge '+f.bridge+', le pare-feu '+(f.firewall?'activé':'désactivé')+' et le VLAN '+(f.vlanTag||'non défini')+' ? La machine doit rester arrêtée.'))return
+ networkSaving.value=true;networkSaveError.value='';networkSaveMessage.value=''
+ try{
+  await api.put('/proxmox/servers/'+serverId+'/guests/'+encodeURIComponent(guest.node)+'/'+guest.type+'/'+guest.guest.vmid+'/network',{bridge:f.bridge,firewall:f.firewall,vlanTag:f.vlanTag===''?null:Number(f.vlanTag)})
+  networkEditorOpen.value=false;networkSaveMessage.value='Configuration réseau mise à jour et journalisée.'
+  await loadGuestConfig()
+ }catch(e){networkSaveError.value=apiError(e,'Modification de la configuration réseau impossible.')}
+ finally{networkSaving.value=false}
+}
 function configLabel(key:string){return key.replace(/(\d+)/g,' $1').replace(/^./,letter=>letter.toUpperCase())}
 function toggleGuest(node:string,type:'qemu'|'lxc',guest:GuestInfo){
  if(selectedGuest.value?.node===node&&selectedGuest.value.type===type&&selectedGuest.value.guest.vmid===guest.vmid){selectedGuest.value=null;guestRrd.value=[];guestRrdError.value='';guestConfig.value={};guestConfigError.value='';snapshots.value=[];snapshotsError.value='';snapshots.value=[];snapshotsError.value='';return}
@@ -406,6 +433,20 @@ onUnmounted(()=>{if(refreshTimer)clearInterval(refreshTimer);stopTaskPolling()})
    <div class="guest-actions"><button class="primary-button" type="submit" :disabled="configSaving">{{configSaving?'Enregistrement…':'Enregistrer'}}</button><button class="text-button" type="button" :disabled="configSaving" @click="configEditorOpen=false">Annuler</button></div>
   </form>
  </div>
+ <section v-if="auth.user?.role==='admin'&&selectedGuest.guest.status==='stopped'" class="snapshot-panel">
+  <div class="section-heading"><div><p class="eyebrow">RÉSEAU</p><h3>Interface réseau principale</h3></div><button class="text-button" :disabled="guestConfigLoading||networkSaving||!guestConfig.net0" @click="openGuestNetworkEditor">Configurer net0</button></div>
+  <p class="muted">Le bridge, le pare-feu et le VLAN sont modifiables. Le modèle de carte et l’adresse MAC sont préservés.</p>
+  <div v-if="networkEditorOpen" class="panel provisioning-panel">
+   <form class="provisioning-form" @submit.prevent="saveGuestNetwork">
+    <label>Bridge<input v-model.trim="networkForm.bridge" required maxlength="64" pattern="[A-Za-z0-9_.-]{1,64}" placeholder="vmbr0"></label>
+    <label class="toggle-label"><input v-model="networkForm.firewall" type="checkbox"> Pare-feu activé</label>
+    <label>Tag VLAN (facultatif)<input v-model="networkForm.vlanTag" type="number" min="1" max="4094" step="1" placeholder="Aucun"></label>
+    <p v-if="networkSaveError" class="notice error-notice" role="alert">{{networkSaveError}}</p>
+    <div class="guest-actions"><button class="primary-button" type="submit" :disabled="networkSaving">{{networkSaving?'Enregistrement…':'Enregistrer le réseau'}}</button><button class="text-button" type="button" :disabled="networkSaving" @click="networkEditorOpen=false">Annuler</button></div>
+   </form>
+  </div>
+  <p v-if="networkSaveMessage" class="notice success-notice" role="status">{{networkSaveMessage}}</p>
+ </section>
  <p v-if="guestConfigLoading" class="muted">Chargement de la configuration…</p>
  <p v-else-if="guestConfigError" class="muted">Configuration indisponible : {{guestConfigError}}</p>
  <div v-else-if="Object.keys(guestConfig).length" class="guest-config-grid"><div v-for="(value,key) in guestConfig" :key="key" class="guest-config-item"><span>{{configLabel(String(key))}}</span><strong>{{value}}</strong></div></div>
