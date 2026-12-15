@@ -1,0 +1,48 @@
+import { Schema, model, models, type Model } from 'mongoose'
+
+export type AuditAction =
+  | 'auth.login'
+  | 'auth.logout'
+  | 'user.create'
+  | 'user.role.update'
+  | 'user.delete'
+  | 'proxmox.server.create'
+  | 'proxmox.server.delete'
+  | 'proxmox.server.test'
+
+interface AuditLogRecord {
+  actorId?: string
+  actorEmail: string
+  action: AuditAction
+  targetType: 'user' | 'server' | 'session'
+  targetId?: string
+  targetLabel?: string
+  details?: Record<string, string | number | boolean>
+  ipAddress?: string
+}
+
+const auditLogSchema = new Schema<AuditLogRecord>({
+  actorId: { type: String, default: null, index: true },
+  actorEmail: { type: String, required: true, maxlength: 254 },
+  action: {
+    type: String,
+    enum: [
+      'auth.login', 'auth.logout',
+      'user.create', 'user.role.update', 'user.delete',
+      'proxmox.server.create', 'proxmox.server.delete', 'proxmox.server.test',
+    ],
+    required: true,
+    index: true,
+  },
+  targetType: { type: String, enum: ['user', 'server', 'session'], required: true },
+  targetId: { type: String, maxlength: 128, default: null },
+  targetLabel: { type: String, maxlength: 254, default: null },
+  // Deliberately limited to safe scalar metadata; never store credentials or request bodies.
+  details: { type: Schema.Types.Mixed, default: undefined },
+  ipAddress: { type: String, maxlength: 64, default: null },
+}, { timestamps: true, versionKey: false })
+
+auditLogSchema.index({ createdAt: -1 })
+
+export const AuditLog = (models.AuditLog as Model<AuditLogRecord> | undefined)
+  ?? model<AuditLogRecord>('AuditLog', auditLogSchema)
