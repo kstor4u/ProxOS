@@ -122,6 +122,7 @@ onMounted(async () => {
             <small>{{ user.id === auth.user?.id ? 'Ton compte' : 'Compte ProxOS' }}</small>
           </div>
           <select
+            v-if="user.id !== auth.user?.id"
             :value="user.role"
             :aria-label="`Rôle de ${user.email}`"
             @change="changeRole(user, ($event.target as HTMLSelectElement).value as 'admin' | 'user')"
@@ -129,6 +130,7 @@ onMounted(async () => {
             <option value="user">Utilisateur</option>
             <option value="admin">Administrateur</option>
           </select>
+          <span v-else class="current-user-label">Ton rôle : {{ user.role === 'admin' ? 'Administrateur' : 'Utilisateur' }}</span>
           <button
             v-if="user.id !== auth.user?.id"
             class="danger-button"
