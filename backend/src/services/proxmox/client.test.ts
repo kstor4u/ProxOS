@@ -75,7 +75,8 @@ describe('ProxmoxClient', () => {
     expect(request.mock.calls.map(call => call[0])).toEqual([
       'https://192.168.1.10:8006/api2/json/nodes/pve-1/status',
       'https://192.168.1.10:8006/api2/json/nodes/pve-1/qemu',
-      'https://192.168.1.10:8006/api2/json/nodes/pve-1/lxc',\n      'https://192.168.1.10:8006/api2/json/nodes/pve-1/storage',
+      'https://192.168.1.10:8006/api2/json/nodes/pve-1/lxc',
+      'https://192.168.1.10:8006/api2/json/nodes/pve-1/storage',
     ])
   })
 
