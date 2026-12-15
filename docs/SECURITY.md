@@ -3,6 +3,7 @@
 This project manages virtualization infrastructure. Do not expose it to untrusted networks until the following controls are implemented and reviewed.
 
 - [x] User authentication and session management (initial implementation; further hardening and tests remain)
+- [x] Socket.IO session authentication, strict frontend Origin check, and per-user rooms
 - [ ] Role-based authorization for every sensitive endpoint
 - [ ] CSRF protection if cookie-based sessions are used
 - [ ] Strict CORS allowlist
