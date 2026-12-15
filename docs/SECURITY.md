@@ -15,7 +15,7 @@ This project manages virtualization infrastructure. Do not expose it to untruste
 - [ ] TLS certificate validation enabled for Proxmox connections
 - [ ] Least-privilege Proxmox permissions
 - [ ] Rate limits and request size limits
-- [ ] Audit events for privileged operations
+- [x] Audit events for successful logins/logouts, user administration, and Proxmox server operations
 - [ ] Explicit confirmation for destructive or disruptive actions
 - [ ] Backups and tested recovery procedure
 - [ ] Production container and network hardening
