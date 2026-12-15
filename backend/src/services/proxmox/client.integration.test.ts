@@ -83,6 +83,69 @@ describe('ProxmoxClient integration with a simulated API server', () => {
     expect(received[5]?.url).toContain('/api2/json/nodes/pve-test/tasks/UPID%3A')
   })
 
+  it('lists, creates, deletes and rolls back QEMU/LXC snapshots using Proxmox API requests', async () => {
+    const received: Array<{ method: string; url: string; authorization?: string; contentType?: string; body?: string }> = []
+    server = createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on('data', (chunk: Buffer) => chunks.push(chunk))
+      req.on('end', () => {
+        received.push({
+          method: req.method ?? 'GET',
+          url: req.url ?? '/',
+          authorization: req.headers.authorization,
+          contentType: req.headers['content-type'],
+          body: Buffer.concat(chunks).toString('utf8'),
+        })
+        res.setHeader('content-type', 'application/json')
+        if (req.url === '/api2/json/nodes/pve-test/qemu/100/snapshot' && req.method === 'GET') {
+          res.end(JSON.stringify({ data: [{ name: 'before-upgrade', snaptime: 1765800000, description: 'safe point' }] }))
+        } else if (req.url === '/api2/json/nodes/pve-test/qemu/100/snapshot' && req.method === 'POST') {
+          res.end(JSON.stringify({ data: 'UPID:pve-test:00001234:00000001:00000002:qmsnapshot:100:root@pam:' }))
+        } else if (req.url === '/api2/json/nodes/pve-test/qemu/100/snapshot/before-upgrade' && req.method === 'DELETE') {
+          res.end(JSON.stringify({ data: 'UPID:pve-test:00001234:00000001:00000003:qmdelsnapshot:100:root@pam:' }))
+        } else if (req.url === '/api2/json/nodes/pve-test/lxc/101/snapshot/known-good/rollback' && req.method === 'POST') {
+          res.end(JSON.stringify({ data: 'UPID:pve-test:00001234:00000001:00000004:vzrollback:101:root@pam:' }))
+        } else {
+          res.statusCode = 404
+          res.end(JSON.stringify({ errors: 'not found' }))
+        }
+      })
+    })
+    await new Promise<void>((resolve, reject) => {
+      server?.once('error', reject)
+      server?.listen(0, '127.0.0.1', resolve)
+    })
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('Simulated API server did not bind a TCP port')
+    const request: typeof fetch = (input, init) => {
+      const target = new URL(String(input))
+      return fetch(`http://127.0.0.1:${address.port}${target.pathname}${target.search}`, init)
+    }
+    const client = new ProxmoxClient(credentials, request, 2_000, allowedCidrs)
+
+    await expect(client.getGuestSnapshots('pve-test', 'qemu', 100)).resolves.toMatchObject([
+      { name: 'before-upgrade', description: 'safe point' },
+    ])
+    await expect(client.createGuestSnapshot('pve-test', 'qemu', 100, 'after-upgrade', 'safe point')).resolves.toContain('UPID:')
+    await expect(client.deleteGuestSnapshot('pve-test', 'qemu', 100, 'before-upgrade')).resolves.toContain('UPID:')
+    await expect(client.rollbackGuestSnapshot('pve-test', 'lxc', 101, 'known-good')).resolves.toContain('UPID:')
+
+    expect(received.map(({ method, url }) => [method, url])).toEqual([
+      ['GET', '/api2/json/nodes/pve-test/qemu/100/snapshot'],
+      ['POST', '/api2/json/nodes/pve-test/qemu/100/snapshot'],
+      ['DELETE', '/api2/json/nodes/pve-test/qemu/100/snapshot/before-upgrade'],
+      ['POST', '/api2/json/nodes/pve-test/lxc/101/snapshot/known-good/rollback'],
+    ])
+    expect(received[1]).toMatchObject({
+      authorization: 'PVEAPIToken=proxos@pve!integration-test=test-only-secret',
+      contentType: 'application/x-www-form-urlencoded',
+      body: 'snapname=after-upgrade&description=safe+point',
+    })
+    expect(received.every((request) =>
+      request.authorization === 'PVEAPIToken=proxos@pve!integration-test=test-only-secret',
+    )).toBe(true)
+  })
+
   it('maps simulated permission failures to a safe Proxmox API error', async () => {
     server = createServer((_req, res) => {
       res.statusCode = 403

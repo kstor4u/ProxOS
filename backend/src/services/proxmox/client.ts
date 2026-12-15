@@ -110,7 +110,12 @@ export class ProxmoxClient {
     try {
       response = await this.request(`${this.baseUrl}/api2/json${path}`, {
         method: 'POST',
-        headers: { Accept: 'application/json', Authorization: this.authorization },
+        headers: {
+          Accept: 'application/json',
+          Authorization: this.authorization,
+          ...(form ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}),
+        },
+        ...(form ? { body: form.toString() } : {}),
         signal: AbortSignal.timeout(this.timeoutMs),
         redirect: 'error',
       })
