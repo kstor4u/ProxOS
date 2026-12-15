@@ -6,14 +6,13 @@ import { requireAuth } from '../middleware/require-auth.js'
 import { ServerConnection } from '../models/ServerConnection.js'
 import { decryptSecret, encryptSecret } from '../services/security/crypto.js'
 import { ProxmoxApiError, ProxmoxClient } from '../services/proxmox/client.js'
+import { ProxmoxTargetError, validateProxmoxBaseUrl } from '../services/proxmox/target.js'
 
 export const proxmoxRouter = Router()
 proxmoxRouter.use(requireAuth)
 
 const credentialsSchema = z.object({
-  baseUrl: z.string().url().max(512).refine((value) => {
-    try { return new URL(value).protocol === 'https:' } catch { return false }
-  }, 'HTTPS est obligatoire.'),
+  baseUrl: z.string().url().max(512),
   username: z.string().min(1).max(128),
   tokenId: z.string().min(1).max(128),
   tokenSecret: z.string().min(1).max(512),
@@ -46,12 +45,22 @@ proxmoxRouter.post('/servers', async (req, res) => {
     res.status(400).json({ error: 'Informations du serveur invalides.' })
     return
   }
+
+  let baseUrl: string
+  try {
+    baseUrl = validateProxmoxBaseUrl(parsed.data.baseUrl, env.PROXMOX_ALLOWED_CIDRS)
+  } catch (error) {
+    const message = error instanceof ProxmoxTargetError ? error.message : 'Destination Proxmox invalide.'
+    res.status(400).json({ error: message })
+    return
+  }
+
   try {
     const encrypted = encryptSecret(parsed.data.tokenSecret)
     const connection = await ServerConnection.create({
       ownerId: req.session.userId,
       name: parsed.data.name,
-      baseUrl: new URL(parsed.data.baseUrl).origin,
+      baseUrl,
       username: parsed.data.username,
       tokenId: parsed.data.tokenId,
       encryptedTokenSecret: encrypted.ciphertext,
@@ -108,7 +117,7 @@ proxmoxRouter.post('/servers/:id/test', async (req, res) => {
       username: connection.username,
       tokenId: connection.tokenId,
       tokenSecret,
-    })
+    }, fetch, 8_000, env.PROXMOX_ALLOWED_CIDRS)
     const [version, nodes] = await Promise.all([client.getVersion(), client.getNodes()])
     connection.lastCheckedAt = new Date()
     connection.lastStatus = 'online'
@@ -123,7 +132,6 @@ proxmoxRouter.post('/servers/:id/test', async (req, res) => {
   }
 })
 
-// Temporary credential-only test route; kept disabled by default.
 proxmoxRouter.post('/test-connection', async (req, res) => {
   if (!env.PROXMOX_TEST_ENDPOINT_ENABLED) {
     res.status(404).json({ error: 'Test de connexion désactivé dans la configuration.' })
@@ -135,7 +143,7 @@ proxmoxRouter.post('/test-connection', async (req, res) => {
     return
   }
   try {
-    const client = new ProxmoxClient(parsed.data)
+    const client = new ProxmoxClient(parsed.data, fetch, 8_000, env.PROXMOX_ALLOWED_CIDRS)
     const [version, nodes] = await Promise.all([client.getVersion(), client.getNodes()])
     res.json({ connected: true, version: version.version, release: version.release, nodes })
   } catch (error) {
