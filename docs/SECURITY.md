@@ -4,6 +4,7 @@ This project manages virtualization infrastructure. Do not expose it to untruste
 
 - [x] User authentication and session management (initial implementation; further hardening and tests remain)
 - [x] Minimal setup-status endpoint with no-store response; bootstrap UI shown only before first account creation and when explicitly enabled
+- [x] Database-backed administrator authorization for user management and Proxmox mutations
 - [x] Socket.IO session authentication, strict frontend Origin check, and per-user rooms
 - [ ] Role-based authorization for every sensitive endpoint
 - [ ] CSRF protection if cookie-based sessions are used
