@@ -86,6 +86,18 @@ describe('Proxmox multi-server overview helpers', () => {
     expect(nodes[0]?.error).toContain('Mémoire indisponible.')
   })
 
+  it.each([null, undefined, 'invalid', 42, []])('marks a fulfilled but non-object node status (%s) as partial', async (value) => {
+    const client = {
+      getNodeStatus: async () => value as never,
+      getNodeQemu: async () => [],
+      getNodeLxc: async () => [],
+    }
+    const nodes = await collectNodeOverview(client, [{ node: 'pve-1', status: 'online' }])
+
+    expect(nodes[0]).toMatchObject({ status: 'partial', qemuCount: 0, lxcCount: 0 })
+    expect(nodes[0]?.error).toContain('État du nœud invalide.')
+  })
+
   it('rejects invalid concurrency limits', async () => {
     await expect(mapWithConcurrency([1], 0, async (value) => value)).rejects.toThrow('Concurrency')
   })

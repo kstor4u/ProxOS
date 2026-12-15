@@ -68,9 +68,10 @@ export async function collectNodeOverview(
       .filter((result): result is PromiseRejectedResult => result.status === 'rejected')
     const messages = failedRequests
       .map((result) => result.reason instanceof ProxmoxApiError ? result.reason.message : 'Certaines métriques sont indisponibles.')
-    const details = detailsResult.status === 'fulfilled' && detailsResult.value && typeof detailsResult.value === 'object'
+    const details = detailsResult.status === 'fulfilled' && detailsResult.value && typeof detailsResult.value === 'object' && !Array.isArray(detailsResult.value)
       ? detailsResult.value
       : undefined
+    if (detailsResult.status === 'fulfilled' && details === undefined) messages.push('État du nœud invalide.')
     const qemuCount = qemuResult.status === 'fulfilled' && Array.isArray(qemuResult.value)
       ? qemuResult.value.length
       : undefined
