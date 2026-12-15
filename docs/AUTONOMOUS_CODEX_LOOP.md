@@ -1,30 +1,42 @@
-# Boucle autonome GitHub / Codex
+# Boucle autonome ProxOS : GitHub, Codex et pilote technique IA
 
-Le workflow `.github/workflows/branch-monitor.yml` vérifie la branche `codex/proxos` toutes les cinq minutes.
+## Rôles
 
-## Fonctionnement
+- **Codex** réalise les modifications sur une branche dédiée et ouvre des PR.
+- **GitHub Actions** surveille la branche et exécute le CI.
+- **Le pilote technique IA** analyse les PR, extraits de diff, états CI et l'issue #3. Il publie une revue en français et peut transmettre une seule tâche sûre à Codex.
+- **L'utilisateur** conserve la décision finale : revue humaine et fusion des PR.
 
-1. GitHub Actions lit le dernier commit de `codex/proxos` et le dernier run du workflow CI.
-2. Il attend que le CI du commit courant soit terminé.
-3. Une seule sollicitation `@codex` est publiée par SHA de commit dans l'issue de suivi « ProxOS branch monitor ».
-4. Si le CI est vert, Codex est invité à poursuivre la prochaine tâche non terminée de la PR #2 puis de l'issue #3. Si le CI échoue, il est invité à examiner les logs et à corriger l'échec.
-5. Le commit suivant relance le cycle après son CI.
+Le pilote utilise l'API OpenAI Responses. C'est une exécution API distincte de la conversation ChatGPT en cours : elle ne récupère pas automatiquement son historique ni son contexte privé. Les règles et le contexte utiles au projet sont transmis explicitement par le workflow.
 
-Le SHA déjà sollicité est conservé dans un marqueur HTML de l'issue de suivi afin d'éviter de solliciter Codex à chaque exécution du cron.
+## Déclenchement
+
+`.github/workflows/branch-monitor.yml` surveille `codex/proxos` toutes les cinq minutes et publie les changements d'état CI.
+
+`.github/workflows/ai-technical-pilot.yml` s'exécute toutes les quinze minutes ou manuellement. Il n'appelle l'API que lorsque l'état des PR ouvertes, de l'issue #3 ou du dernier CI de `codex/proxos` a changé. Il collecte les métadonnées des PR, les fichiers modifiés et des extraits de diff limités, l'issue #3 et le dernier CI. Il publie ensuite un rapport dans l'issue « ProxOS AI technical pilot » et transmet au plus une tâche à Codex si une action sûre est possible.
+
+Le modèle par défaut est `gpt-6.3-astra`. La variable de dépôt `PROXOS_PILOT_MODEL` permet de le remplacer.
+
+## Activation
+
+1. Créer une clé API OpenAI dans le projet API souhaité.
+2. Dans GitHub : **Settings → Secrets and variables → Actions → New repository secret**.
+3. Ajouter le secret `OPENAI_API_KEY`. Ne jamais le placer dans le code, un fichier commité, un commentaire ou un log.
+4. Fusionner la PR qui ajoute ce workflow.
+5. Lancer éventuellement « ProxOS AI technical pilot » manuellement dans l'onglet Actions.
+
+Sans `OPENAI_API_KEY`, le workflow s'arrête proprement avec un avertissement et n'appelle pas l'API.
 
 ## Garde-fous
 
-- Le workflow ne donne à GitHub Actions que `contents: read`, `actions: read` et `issues: write`.
-- Aucun jeton OpenAI ni secret applicatif n'est nécessaire : la sollicitation passe par l'intégration GitHub de Codex.
-- Codex doit travailler sur une branche dédiée et proposer une PR vers `main`.
-- Aucune fusion automatique et aucun push direct sur `main`.
-- Les opérations réseau sensibles sur l'hôte ProxOS restent hors périmètre d'exécution autonome.
-- Les changements doivent toujours passer par le CI et une revue humaine avant fusion.
+- Permissions minimales : lecture du code, des PR et des runs CI ; écriture limitée aux commentaires/issues.
+- Pas de fusion automatique, pas de push vers `main`, pas d'exécution de commandes proposées par le modèle.
+- Le modèle n'a aucun outil d'accès au dépôt : il analyse uniquement les données fournies et rédige un rapport ou une consigne.
+- Une seule tâche Codex est transmise par changement d'état.
+- Les contenus des PR, issues et diffs sont considérés comme des données non fiables.
+- Aucune opération réelle Wi-Fi, VPN, Proxmox ou réseau hôte n'est autorisée.
+- Tous les changements restent soumis au CI et à une revue humaine avant fusion.
 
-## Activation et arrêt
+## Coûts et limites
 
-Après fusion de la PR qui introduit cette boucle, GitHub Actions l'exécute selon le cron existant. Pour suspendre la boucle, désactiver le workflow « ProxOS branch monitor » dans l'onglet Actions du dépôt. Le suivi périodique peut être réactivé en réactivant le workflow.
-
-## Limites
-
-GitHub peut retarder les exécutions planifiées. Une mention `@codex` sollicite l'intégration Codex disponible sur le dépôt ; elle ne réveille pas cette conversation ChatGPT et ne garantit pas une réponse immédiate de Codex.
+L'appel API est effectué uniquement quand l'état suivi change. Chaque appel consomme le quota API du projet OpenAI associé à la clé. Cette exécution API n'est pas littéralement la session ChatGPT actuelle et n'a pas automatiquement accès à ses conversations.
