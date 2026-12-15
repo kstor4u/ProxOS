@@ -186,7 +186,7 @@ onUnmounted(()=>{if(refreshTimer)clearInterval(refreshTimer);stopTaskPolling()})
   <div class="section-heading"><div><h3>Journal de la tâche</h3><small class="muted">{{activeTask.taskId}}</small></div><strong>{{taskStatusLabel(taskState?.status)}}</strong></div>
   <p v-if="taskState?.exitstatus" class="muted">Résultat : {{taskState.exitstatus}}</p>
   <p v-if="taskError" class="notice error-notice">{{taskError}}</p>
-  <pre v-if="taskLog.length" class="task-log">{{taskLog.map(line=>line.t).join('\\n')}}</pre>
+  <pre v-if="taskLog.length" class="task-log">{{taskLog.map(line=>line.t).join('\n')}}</pre>
   <p v-else-if="!taskError" class="muted">Aucune ligne de journal disponible pour le moment.</p>
  </div>
 </section>
