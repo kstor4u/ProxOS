@@ -6,7 +6,8 @@
 - [ ] Add a Proxmox server using a scoped API token
 - [ ] Secure credential encryption and rotation strategy
 - [ ] Dashboard for CPU, memory, storage and network
-- [ ] VM and LXC inventory
+- [x] Proxmox node, VM and LXC read-only inventory
+- [x] VM and LXC inventory
 - [ ] Confirmed start, stop and reboot actions
 - [ ] Storage overview
 - [ ] Task progress and operation history
