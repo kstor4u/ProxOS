@@ -59,8 +59,7 @@ export class ProxmoxClient {
     }
 
     const safeParts = [credentials.username, credentials.tokenId, credentials.tokenSecret]
-    if (safeParts.some((part) => !part || /[\r
-;]/.test(part))) {
+    if (safeParts.some((part) => !part || /[\r\n;]/.test(part))) {
       throw new ProxmoxApiError('Les identifiants API Proxmox sont invalides.')
     }
 
@@ -161,8 +160,7 @@ export class ProxmoxClient {
   createGuestSnapshot(node: string, guestType: ProxmoxGuestType, vmid: number, name: string, description?: string): Promise<string> {
     this.validateGuestTarget(node, guestType, vmid)
     this.validateSnapshotName(name)
-    if (description !== undefined && (description.length > 255 || /[\r
-]/.test(description))) {
+    if (description !== undefined && (description.length > 255 || /[\r\n]/.test(description))) {
       throw new ProxmoxApiError('Description de snapshot invalide.')
     }
     const form = new URLSearchParams({ snapname: name })
