@@ -36,6 +36,11 @@ const activeTask=ref<TrackedTask|null>(null),taskState=ref<TaskState|null>(null)
 const recentTasks=ref<TrackedTask[]>([]),tasksLoading=ref(false),tasksError=ref('')
 const snapshots=ref<SnapshotInfo[]>([]),snapshotsLoading=ref(false),snapshotsError=ref(''),snapshotName=ref(''),snapshotDescription=ref(''),snapshotActionLoading=ref(false)
 const backups=ref<BackupInfo[]>([]),backupStorages=ref<BackupStorage[]>([]),backupStorage=ref(''),backupsLoading=ref(false),backupsError=ref(''),backupMessage=ref(''),backupActionLoading=ref(false),restoreTargetVmid=ref<number>(200)
+interface ProvisioningOptions { diskStorages:Array<{storage:string;content:string}>; templateStorages:Array<{storage:string}>; templates:Array<{volid:string;size?:number}> }
+const showProvisioning=ref(false),provisioningLoading=ref(false),provisioningOptionsLoading=ref(false),provisioningError=ref(''),provisioningMessage=ref('')
+const provisioningOptions=ref<ProvisioningOptions>({diskStorages:[],templateStorages:[],templates:[]})
+const provisioningForm=ref({type:'qemu' as 'qemu'|'lxc',node:'',vmid:100,name:'',cores:2,memory:2048,diskSizeGb:32,storage:'',template:'',bridge:'vmbr0'})
+
 let taskPollTimer: ReturnType<typeof setInterval> | undefined
 let refreshTimer: ReturnType<typeof setInterval> | undefined
 const form=ref({name:'',baseUrl:'https://',username:'root@pam',tokenId:'',tokenSecret:''})
@@ -152,6 +157,50 @@ async function runSnapshotAction(action:'create'|'delete'|'rollback',name?:strin
  }catch(e){snapshotsError.value=apiError(e,'Opération de snapshot impossible.')}
  finally{snapshotActionLoading.value=false}
 }
+
+async function loadProvisioningOptions(){
+ if(!selectedServer.value||!provisioningForm.value.node)return
+ provisioningOptionsLoading.value=true;provisioningError.value=''
+ try{
+  const path='/proxmox/servers/'+selectedServer.value+'/nodes/'+encodeURIComponent(provisioningForm.value.node)+'/provisioning-options'
+  const r=await api.get<ProvisioningOptions>(path)
+  provisioningOptions.value=r.data
+  const compatible=r.data.diskStorages.filter(s=>s.content.split(',').includes(provisioningForm.value.type==='qemu'?'images':'rootdir'))
+  if(!compatible.some(s=>s.storage===provisioningForm.value.storage))provisioningForm.value.storage=compatible[0]?.storage??''
+  if(!r.data.templates.some(t=>t.volid===provisioningForm.value.template))provisioningForm.value.template=r.data.templates[0]?.volid??''
+ }catch(e){provisioningError.value=apiError(e,'Impossible de charger les stockages et modèles disponibles.')}
+ finally{provisioningOptionsLoading.value=false}
+}
+function openProvisioning(){
+ if(!selectedServer.value||auth.user?.role!=='admin')return
+ provisioningError.value='';provisioningMessage.value=''
+ provisioningForm.value={type:'qemu',node:resources.value[0]?.node??'',vmid:100,name:'',cores:2,memory:2048,diskSizeGb:32,storage:'',template:'',bridge:'vmbr0'}
+ showProvisioning.value=true
+ void loadProvisioningOptions()
+}
+async function createProvisionedGuest(){
+ if(!selectedServer.value||auth.user?.role!=='admin'||provisioningLoading.value)return
+ const f=provisioningForm.value
+ if(!Number.isSafeInteger(f.vmid)||f.vmid<100||!Number.isSafeInteger(f.cores)||f.cores<1||!Number.isSafeInteger(f.memory)||f.memory<256||!Number.isSafeInteger(f.diskSizeGb)||!f.storage||!f.bridge.trim()){
+  provisioningError.value='Vérifie les paramètres de la machine.';return
+ }
+ const kind=f.type==='qemu'?'VM QEMU':'conteneur LXC'
+ if(!window.confirm('Créer '+kind+' '+(f.name||f.vmid)+' (ID '+f.vmid+') sur '+f.node+' ? La machine sera créée arrêtée.'))return
+ provisioningLoading.value=true;provisioningError.value='';provisioningMessage.value=''
+ try{
+  const payload=f.type==='qemu'
+   ?{node:f.node,vmid:f.vmid,name:f.name,cores:f.cores,memory:f.memory,diskStorage:f.storage,diskSizeGb:f.diskSizeGb,bridge:f.bridge}
+   :{node:f.node,vmid:f.vmid,hostname:f.name,cores:f.cores,memory:f.memory,template:f.template,rootfsStorage:f.storage,diskSizeGb:f.diskSizeGb,bridge:f.bridge}
+  const path='/proxmox/servers/'+selectedServer.value+'/guests/'+f.type
+  const response=await api.post<{taskId:string;action:string;trackingWarning?:boolean}>(path,payload)
+  provisioningMessage.value=kind+' demandé. Tâche : '+response.data.taskId+(response.data.trackingWarning?' — suivi local indisponible.':'')
+  watchTask({serverId:selectedServer.value,taskId:response.data.taskId,node:f.node,vmid:f.vmid,guestType:f.type,action:'create'})
+  void loadRecentTasks(selectedServer.value)
+  showProvisioning.value=false
+  await loadResources()
+ }catch(e){provisioningError.value=apiError(e,'Création de la machine impossible.')}
+ finally{provisioningLoading.value=false}
+}
 async function loadRecentTasks(serverId=selectedServer.value){
  if(!serverId)return
  tasksLoading.value=true;tasksError.value=''
@@ -170,7 +219,7 @@ async function loadRecentTasks(serverId=selectedServer.value){
 function selectRecentTask(task:TrackedTask){
  watchTask({...task,serverId:selectedServer.value})
 }
-function taskActionLabel(action:string){return action==='start'?'Démarrage':action==='shutdown'?'Arrêt propre':action==='reboot'?'Redémarrage':action==='snapshot-create'?'Création snapshot':action==='snapshot-delete'?'Suppression snapshot':action==='snapshot-rollback'?'Restauration snapshot':action==='backup-create'?'Création sauvegarde':action==='backup-restore'?'Restauration sauvegarde':action}
+function taskActionLabel(action:string){return action==='create'?'Création machine':action==='start'?'Démarrage':action==='shutdown'?'Arrêt propre':action==='reboot'?'Redémarrage':action==='snapshot-create'?'Création snapshot':action==='snapshot-delete'?'Suppression snapshot':action==='snapshot-rollback'?'Restauration snapshot':action==='backup-create'?'Création sauvegarde':action==='backup-restore'?'Restauration sauvegarde':action}
 function taskStatusLabel(status?:string){return status==='running'?'En cours':status==='stopped'?'Terminée':status==='unknown'?'Inconnu':'Non vérifié'}
 function stopTaskPolling(){if(taskPollTimer){clearInterval(taskPollTimer);taskPollTimer=undefined}}
 async function refreshTask(){
@@ -255,6 +304,25 @@ onUnmounted(()=>{if(refreshTimer)clearInterval(refreshTimer);stopTaskPolling()})
 <p v-if="error" class="notice error-notice" role="alert">{{error}}</p><p v-if="success" class="notice success-notice" role="status">{{success}}</p>
 <section v-if="servers.length" class="panel server-panel"><div class="section-heading"><div><p class="eyebrow">MES HYPERVISEURS</p><h2>Serveurs Proxmox</h2></div><span class="muted">{{servers.length}} total</span></div>
 <div class="server-toolbar"><select :value="selectedServer" aria-label="Sélectionner un serveur" @change="selectServer(($event.target as HTMLSelectElement).value)"><option value="">Sélectionner un serveur</option><option v-for="s in servers" :key="s.id" :value="s.id">{{s.name}} — {{s.baseUrl}}</option></select><button class="primary-button" :disabled="!selectedServer||refreshing" @click="loadResources()">{{refreshing?'Actualisation…':'Actualiser maintenant'}}</button><button v-if="auth.user?.role==='admin'" class="text-button" :disabled="!selectedServer||testing" @click="testServer">{{testing?'Test…':'Tester la connexion'}}</button><button v-if="auth.user?.role==='admin'" class="danger-button" :disabled="!selectedServer" @click="removeServer">Supprimer</button></div>
+<div v-if="showProvisioning&&auth.user?.role==='admin'" class="panel provisioning-panel">
+ <div class="section-heading"><div><p class="eyebrow">DÉPLOIEMENT</p><h3>Créer une VM ou un conteneur</h3></div><button class="text-button" @click="showProvisioning=false">Fermer</button></div>
+ <p class="muted">Les machines sont créées arrêtées. Les identifiants sont vérifiés dans tout le cluster avant envoi.</p>
+ <form class="provisioning-form" @submit.prevent="createProvisionedGuest">
+  <label>Type<select v-model="provisioningForm.type" @change="provisioningForm.storage='';void loadProvisioningOptions()"><option value="qemu">VM QEMU</option><option value="lxc">Conteneur LXC</option></select></label>
+  <label>Nœud<select v-model="provisioningForm.node" required @change="void loadProvisioningOptions()"><option v-for="node in resources" :key="node.node" :value="node.node">{{node.node}}</option></select></label>
+  <label>ID VM/CT<input v-model.number="provisioningForm.vmid" type="number" min="100" max="999999999" step="1" required></label>
+  <label>{{provisioningForm.type==='qemu'?'Nom de la VM':'Hostname du conteneur'}}<input v-model.trim="provisioningForm.name" required maxlength="63" pattern="[A-Za-z0-9][A-Za-z0-9._-]*"></label>
+  <label>VCPU<input v-model.number="provisioningForm.cores" type="number" min="1" max="64" required></label>
+  <label>RAM (MiB)<input v-model.number="provisioningForm.memory" type="number" :min="provisioningForm.type==='qemu'?512:256" max="1048576" required></label>
+  <label>Disque (Go)<input v-model.number="provisioningForm.diskSizeGb" type="number" :min="provisioningForm.type==='qemu'?8:2" max="4096" required></label>
+  <label>Stockage<select v-model="provisioningForm.storage" required><option v-for="storage in provisioningOptions.diskStorages.filter(s=>s.content.split(',').includes(provisioningForm.type==='qemu'?'images':'rootdir'))" :key="storage.storage" :value="storage.storage">{{storage.storage}}</option></select></label>
+  <label v-if="provisioningForm.type==='lxc'">Modèle système<select v-model="provisioningForm.template" required><option v-for="template in provisioningOptions.templates" :key="template.volid" :value="template.volid">{{template.volid}}</option></select></label>
+  <label>Bridge réseau<input v-model.trim="provisioningForm.bridge" required maxlength="64" placeholder="vmbr0"></label>
+  <p v-if="provisioningOptionsLoading" class="muted">Chargement des stockages et modèles…</p>
+  <p v-if="provisioningError" class="notice error-notice" role="alert">{{provisioningError}}</p>
+  <button class="primary-button" type="submit" :disabled="provisioningLoading||provisioningOptionsLoading||!provisioningForm.node||!provisioningForm.storage||(provisioningForm.type==='lxc'&&!provisioningForm.template)">{{provisioningLoading?'Création…':'Créer la machine'}}</button>
+ </form>
+</div>
 <div class="refresh-status"><label class="toggle-label"><input v-model="autoRefresh" type="checkbox"> Actualisation automatique (30 s)</label><label class="toggle-label">Historique <select v-model="timeframe" :disabled="refreshing" @change="loadResources()"><option value="hour">1 heure</option><option value="day">24 heures</option><option value="week">7 jours</option><option value="month">30 jours</option><option value="year">1 an</option></select></label><small class="muted">Dernière mise à jour : {{fetchedAt?new Date(fetchedAt).toLocaleTimeString():'—'}}</small></div>
 <div class="server-list"><article v-for="s in servers" :key="s.id" class="server-row" :class="{selected:selectedServer===s.id}" @click="selectServer(s.id)"><span class="server-dot" :class="s.lastStatus"></span><div><strong>{{s.name}}</strong><small>{{s.baseUrl}}</small></div><span class="status-text">{{s.lastStatus==='online'?'En ligne':s.lastStatus==='offline'?'Hors ligne':'Non testé'}}</span></article></div>
 <section v-if="selectedServer" class="task-history">
