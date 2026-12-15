@@ -6,6 +6,7 @@ import MongoStore from 'connect-mongo'
 import { env } from './config/env.js'
 import { apiRouter } from './routes/index.js'
 import { errorHandler } from './middleware/error-handler.js'
+import { csrfProtection } from './middleware/csrf.js'
 
 export const app = express()
 app.disable('x-powered-by')
@@ -30,17 +31,8 @@ export const sessionMiddleware = session({
 })
 app.use(sessionMiddleware)
 
-// Reject cross-origin state-changing browser requests. SameSite cookies provide an additional layer.
-app.use((req, res, next) => {
-  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
-    const origin = req.get('origin')
-    if (!origin || origin !== env.FRONTEND_ORIGIN) {
-      res.status(403).json({ error: 'Origine de requête non autorisée.' })
-      return
-    }
-  }
-  next()
-})
+// Cookie-authenticated mutations require strict Origin + custom-header CSRF signals.
+app.use(csrfProtection(env.FRONTEND_ORIGIN))
 
 app.use('/api', apiRouter)
 app.use(errorHandler)
