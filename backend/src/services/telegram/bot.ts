@@ -114,6 +114,34 @@ async function showStatus(chatId: number, user: TelegramUser, serverId: string) 
   await sendMessage(chatId, 'Proxmox VE ' + version.version + '\n' + (lines.join('\n') || 'Aucun nœud.'))
 }
 
+async function showNode(chatId: number, user: TelegramUser, serverId: string, nodeName: string) {
+  if (!/^[A-Za-z0-9._-]{1,64}$/.test(nodeName)) throw new Error('Nom de nœud invalide.')
+  const { client } = await loadClient(serverId, String(user._id))
+  const nodes = await client.getNodes()
+  if (!nodes.some((node) => node.node === nodeName)) {
+    await sendMessage(chatId, 'Nœud Proxmox introuvable.')
+    return
+  }
+  const status = await client.getNodeStatus(nodeName)
+  const cpu = typeof status.cpu === 'number' && Number.isFinite(status.cpu)
+    ? Math.round(status.cpu * 100) + '%'
+    : 'indisponible'
+  const memory = status.memory
+  const used = typeof memory?.used === 'number' && Number.isFinite(memory.used) && memory.used >= 0
+    ? (memory.used / 1024 ** 3).toFixed(1) + ' Gio'
+    : '—'
+  const total = typeof memory?.total === 'number' && Number.isFinite(memory.total) && memory.total > 0
+    ? (memory.total / 1024 ** 3).toFixed(1) + ' Gio'
+    : '—'
+  const ram = typeof memory?.used === 'number' && typeof memory.total === 'number' && memory.total > 0
+    ? Math.min(100, Math.round(memory.used / memory.total * 100)) + '%'
+    : 'indisponible'
+  const uptime = typeof status.uptime === 'number' && Number.isFinite(status.uptime) && status.uptime >= 0
+    ? Math.floor(status.uptime / 86400) + ' j ' + Math.floor(status.uptime % 86400 / 3600) + ' h'
+    : 'indisponible'
+  await sendMessage(chatId, nodeName + '\\nCPU : ' + cpu + '\\nRAM : ' + ram + ' (' + used + ' / ' + total + ')' + '\\nUptime : ' + uptime)
+}
+
 async function listStorage(chatId: number, user: TelegramUser, serverId: string) {
   const { client } = await loadClient(serverId, String(user._id))
   const nodes = await client.getNodes()
@@ -293,6 +321,13 @@ async function processMessage(update: TelegramUpdate): Promise<void> {
       case '/vms':
         if (!args[0]) { await sendMessage(message.chat.id, 'Syntaxe : /vms SERVER_ID'); break }
         await listGuests(message.chat.id, user, args[0])
+        break
+      case '/node':
+        if (!args[0] || !args[1] || args.length !== 2) {
+          await sendMessage(message.chat.id, 'Syntaxe : /node SERVER_ID NODE')
+          break
+        }
+        await showNode(message.chat.id, user, args[0], args[1])
         break
       case '/storage':
         if (!args[0]) { await sendMessage(message.chat.id, 'Syntaxe : /storage SERVER_ID'); break }
