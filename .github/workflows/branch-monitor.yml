@@ -16,10 +16,10 @@ concurrency:
 
 jobs:
   monitor:
-    name: Monitor codex/proxos
+    name: Monitor codex/proxos and wake Codex
     runs-on: ubuntu-latest
     steps:
-      - name: Check branch and CI status
+      - name: Check branch, CI status, and pending Codex work
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -43,9 +43,10 @@ jobs:
           issue_number="$(gh issue list --repo "$GH_REPO" --state all --search '"ProxOS branch monitor" in:title' --json number --jq '.[0].number // empty')"
 
           if [[ -z "$issue_number" ]]; then
-            body="$(printf '%s\n\n%s\n' \
-              'Suivi automatique de la branche `codex/proxos` et de son workflow CI.' \
-              "<!-- proxos-watch-state:${state} -->")"
+            body="$(printf '%s\n\n%s\n%s\n' \
+              'Suivi automatique de la branche `codex/proxos`, de son CI et du travail de Codex.' \
+              "<!-- proxos-watch-state:${state} -->" \
+              "<!-- proxos-codex-triggered:none -->")"
             gh api --method POST "repos/${GH_REPO}/issues" -f title="ProxOS branch monitor" -f body="$body" >/dev/null
             echo "Issue de suivi créée. État initial : ${state}"
             exit 0
@@ -53,9 +54,16 @@ jobs:
 
           issue_body="$(gh api "repos/${GH_REPO}/issues/${issue_number}" --jq '.body // ""')"
           previous_state="$(sed -n 's/.*<!-- proxos-watch-state:\(.*\) -->.*/\1/p' <<< "$issue_body" | tail -n 1)"
+          last_triggered_sha="$(sed -n 's/.*<!-- proxos-codex-triggered:\(.*\) -->.*/\1/p' <<< "$issue_body" | tail -n 1)"
+          [[ -n "$last_triggered_sha" ]] || last_triggered_sha="none"
 
-          if [[ "$state" == "$previous_state" ]]; then
-            echo "Aucun changement détecté sur ${BRANCH}."
+          should_trigger=false
+          if [[ "$run_sha" == "$commit_sha" && "$run_status" == "completed" && "$last_triggered_sha" != "$commit_sha" ]]; then
+            should_trigger=true
+          fi
+
+          if [[ "$state" == "$previous_state" && "$should_trigger" != "true" ]]; then
+            echo "Aucun changement détecté sur ${BRANCH}; Codex a déjà été sollicité pour ce commit."
             exit 0
           fi
 
@@ -75,11 +83,24 @@ jobs:
             ci_message="CI en cours : ${run_status} (run #${run_id})."
           fi
 
-          body="$(printf '%s\n\n%s\n' \
-            'Suivi automatique de la branche `codex/proxos` et de son workflow CI.' \
-            "<!-- proxos-watch-state:${state} -->")"
-          gh api --method PATCH "repos/${GH_REPO}/issues/${issue_number}" -f body="$body" >/dev/null
-          gh api --method POST "repos/${GH_REPO}/issues/${issue_number}/comments" \
-            -f body="@kstor4u — ${message} ${ci_message} Commit : https://github.com/${GH_REPO}/commit/${commit_sha}." >/dev/null
+          next_triggered_sha="$last_triggered_sha"
+          if [[ "$should_trigger" == "true" ]]; then
+            next_triggered_sha="$commit_sha"
+            if [[ "$conclusion" == "success" ]]; then
+              agent_instruction="Le CI est vert. Reprends le prochain travail non terminé dans la PR #2 puis l'issue #3. Fais une seule étape utile, teste-la, et pousse tes changements uniquement sur une branche de travail avec PR vers main."
+            else
+              agent_instruction="Le CI est en échec. Analyse les logs du run #${run_id}, corrige la cause sur une branche de travail, ajoute ou adapte les tests, puis vérifie le CI."
+            fi
+            comment="@codex @kstor4u — ${message} ${ci_message}\n\n${agent_instruction}\n\nConsignes permanentes : ne pousse jamais directement sur main, ne fusionne aucune PR, ne touche pas au réseau réel de l'hôte ProxOS, n'expose aucun secret. Si aucune tâche sûre ne reste, indique-le clairement sans créer de commit inutile. PR #2 : https://github.com/${GH_REPO}/pull/2 — Issue #3 : https://github.com/${GH_REPO}/issues/3 — Commit : https://github.com/${GH_REPO}/commit/${commit_sha}."
+          else
+            comment="@kstor4u — ${message} ${ci_message} Commit : https://github.com/${GH_REPO}/commit/${commit_sha}."
+          fi
 
-          echo "${message} ${ci_message}"
+          body="$(printf '%s\n\n%s\n%s\n' \
+            'Suivi automatique de la branche `codex/proxos`, de son CI et du travail de Codex.' \
+            "<!-- proxos-watch-state:${state} -->" \
+            "<!-- proxos-codex-triggered:${next_triggered_sha} -->")"
+          gh api --method PATCH "repos/${GH_REPO}/issues/${issue_number}" -f body="$body" >/dev/null
+          gh api --method POST "repos/${GH_REPO}/issues/${issue_number}/comments" -f body="$comment" >/dev/null
+
+          echo "${message} ${ci_message} Codex sollicité : ${should_trigger}."
