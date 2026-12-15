@@ -67,3 +67,24 @@ jobs:
 
       - name: Run backend tests
         run: npm test -- --passWithNoTests
+
+  containers:
+    name: Container images - build and compose validation
+    runs-on: ubuntu-latest
+    needs:
+      - frontend
+      - backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build backend image
+        run: docker build -t proxos-backend:ci ./backend
+
+      - name: Build frontend image
+        run: docker build -t proxos-frontend:ci ./frontend
+
+      - name: Validate Compose configuration
+        run: |
+          touch backend/.env
+          docker compose -f deployment/docker-compose.yml config --quiet
