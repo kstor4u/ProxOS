@@ -102,6 +102,41 @@ export class ProxmoxClient {
     return payload.data
   }
 
+  private async post<T>(path: string): Promise<T> {
+    let response: Response
+    try {
+      response = await this.request(`${this.baseUrl}/api2/json${path}`, {
+        method: 'POST',
+        headers: { Accept: 'application/json', Authorization: this.authorization },
+        signal: AbortSignal.timeout(this.timeoutMs),
+        redirect: 'error',
+      })
+    } catch (error) {
+      if (error instanceof Error && error.name === 'TimeoutError') {
+        throw new ProxmoxApiError('Le serveur Proxmox ne répond pas dans le délai imparti.')
+      }
+      throw new ProxmoxApiError('Connexion au serveur Proxmox impossible.')
+    }
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) {
+        throw new ProxmoxApiError('Authentification refusée ou permissions API insuffisantes.', response.status)
+      }
+      throw new ProxmoxApiError(`Erreur renvoyée par Proxmox (HTTP ${response.status}).`, response.status)
+    }
+    let payload: { data?: T }
+    try { payload = await response.json() as { data?: T } }
+    catch { throw new ProxmoxApiError('Réponse JSON Proxmox invalide.') }
+    if (payload.data === undefined) throw new ProxmoxApiError('La réponse Proxmox ne contient pas de données.')
+    return payload.data
+  }
+
+  runGuestAction(node: string, guestType: ProxmoxGuestType, vmid: number, action: 'start' | 'shutdown' | 'reboot'): Promise<string> {
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(node) || !Number.isSafeInteger(vmid) || vmid < 100 || !['qemu', 'lxc'].includes(guestType) || !['start', 'shutdown', 'reboot'].includes(action)) {
+      throw new ProxmoxApiError('Identifiant ou action de machine Proxmox invalide.')
+    }
+    return this.post<string>('/nodes/' + encodeURIComponent(node) + '/' + guestType + '/' + vmid + '/status/' + action)
+  }
+
   getVersion(): Promise<ProxmoxVersion> {
     return this.get<ProxmoxVersion>('/version')
   }
