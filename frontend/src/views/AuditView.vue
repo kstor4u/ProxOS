@@ -38,6 +38,9 @@ const actionLabels: Record<string, string> = {
   'proxmox.server.create': 'Ajout serveur Proxmox',
   'proxmox.server.delete': 'Suppression serveur Proxmox',
   'proxmox.server.test': 'Test de connexion Proxmox',
+  'proxmox.guest.start': 'Démarrage VM / CT',
+  'proxmox.guest.shutdown': 'Arrêt VM / CT',
+  'proxmox.guest.reboot': 'Redémarrage VM / CT',
 }
 
 function detailsLabel(event: AuditEvent) {
