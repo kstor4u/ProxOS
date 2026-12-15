@@ -13,6 +13,9 @@ export interface ProxmoxVersion {
   repoid: string
 }
 
+export interface ProxmoxNodeStatus { cpu?: number; uptime?: number; memory?: { used?: number; total?: number; free?: number } }
+export interface ProxmoxGuest { vmid: number; name?: string; status: string; cpu?: number; maxcpu?: number; mem?: number; maxmem?: number; disk?: number; maxdisk?: number; uptime?: number }
+
 export interface ProxmoxNode {
   node: string
   status: string
@@ -101,5 +104,17 @@ export class ProxmoxClient {
 
   getNodes(): Promise<ProxmoxNode[]> {
     return this.get<ProxmoxNode[]>('/nodes')
+  }
+
+  getNodeStatus(node: string): Promise<ProxmoxNodeStatus> {
+    return this.get<ProxmoxNodeStatus>('/nodes/' + encodeURIComponent(node) + '/status')
+  }
+
+  getNodeQemu(node: string): Promise<ProxmoxGuest[]> {
+    return this.get<ProxmoxGuest[]>('/nodes/' + encodeURIComponent(node) + '/qemu')
+  }
+
+  getNodeLxc(node: string): Promise<ProxmoxGuest[]> {
+    return this.get<ProxmoxGuest[]>('/nodes/' + encodeURIComponent(node) + '/lxc')
   }
 }
