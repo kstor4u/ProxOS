@@ -1,12 +1,12 @@
 # ProxOS
 
-ProxOS is an independent web application for managing Proxmox VE through its API, with a clear, approachable interface for homelabs.
+ProxOS is an independent web application for managing Proxmox VE through its API, with a clear, French-first interface for homelabs.
 
-> **Early development:** this repository contains an initial scaffold, not a production-ready management system.
+> **Early development:** the MVP foundation is implemented, but this project is not yet production-ready. Review the security and deployment documentation before exposing an instance to any network.
 
 ## Stack
 
-- Frontend: Vue 3, TypeScript, Vite, Pinia, Vue Router, PrimeVue
+- Frontend: Vue 3, TypeScript, Vite, Pinia, Vue Router, PrimeVue, ECharts
 - Backend: Node.js, TypeScript, Express, Socket.IO, Zod
 - Database: MongoDB and Mongoose
 - Tests: Vitest
@@ -14,10 +14,35 @@ ProxOS is an independent web application for managing Proxmox VE through its API
 
 ## Layout
 
-- `frontend/` — Vue application
-- `backend/` — API and Proxmox integration
-- `deployment/` — local container orchestration and reverse proxy
-- `docs/` — architecture and security notes
+- frontend/ — Vue application and dashboard
+- backend/ — authenticated API and Proxmox integration
+- deployment/ — container orchestration and reverse proxy baseline
+- docs/ — architecture, security and roadmap
+
+## Implemented capabilities
+
+- User login, session management, first-admin bootstrap and admin/user roles
+- Per-user Proxmox server registration with encrypted API token secrets
+- Proxmox node, QEMU VM, LXC container and storage inventory
+- CPU, memory and network metrics with historical RRD charts
+- VM/CT configuration summaries with an explicit safe-field allowlist
+- Administrator-only start, graceful shutdown and reboot actions
+- Proxmox task status, task logs and persisted recent task history
+- Administrator audit log for authentication, user and infrastructure operations
+- Vue dashboard with French UI, server selection and automatic refresh
+- Backend/frontend build and test workflows in GitHub Actions
+
+## Security boundaries
+
+- The browser never connects directly to Proxmox and never receives Proxmox API tokens.
+- Proxmox access uses HTTPS, IPv4 literals, explicit port 8006 and PROXMOX_ALLOWED_CIDRS; DNS names and IPv6 are currently unsupported.
+- Proxmox API token secrets are encrypted at rest using AES-256-GCM. Keep PROXOS_ENCRYPTION_KEY outside Git and MongoDB.
+- Session cookies are HttpOnly and SameSite strict; state-changing browser requests require the configured frontend Origin.
+- User administration and infrastructure mutations require a database-backed administrator role.
+- Proxmox actions are validated, audited and require explicit confirmation in the UI.
+- Arbitrary shell execution and direct root access are not provided.
+
+Read docs/SECURITY.md and docs/ARCHITECTURE.md before deployment.
 
 ## Development
 
@@ -30,22 +55,19 @@ cd frontend && npm install
 cd ../backend && npm install
 ```
 
-Copy each `.env.example` to `.env` and configure local values. Never commit secrets or production environment files.
+Copy backend/.env.example to backend/.env and configure the required secrets and network allowlist. Configure the frontend environment as documented by its example file. Never commit secrets or production environment files.
 
-Run the frontend and backend in separate terminals using `npm run dev` in their respective directories.
+Run the frontend and backend in separate terminals using npm run dev in their respective directories.
 
-## Security principles
+## Deployment status
 
-- The browser must never connect directly to Proxmox or receive Proxmox API tokens.
-- Use dedicated, least-privilege Proxmox API tokens.
-- Encrypt stored credentials at rest; keep encryption keys outside the database.
-- Validate inputs, authorize every infrastructure action, and record an audit trail.
-- Require explicit confirmation for disruptive operations.
-- Use HTTPS and restrict network access before exposing the service.
+The Compose setup is a development-oriented baseline, not a hardened production deployment. Before production use, configure TLS termination, restricted network access, persistent secret management, backups and recovery, container hardening, monitoring and an operational update strategy. MongoDB currently runs as a standalone instance; do not assume multi-document transaction support.
 
-## Status
+See deployment/README.md.
 
-Initial repository scaffold. Proxmox connectivity, authentication, persistence, monitoring and infrastructure actions are not implemented yet.
+## Project status
+
+The project is under active development. See docs/ROADMAP.md for completed and outstanding MVP work. CI success verifies builds and automated tests; it does not replace security review or end-to-end testing against a real Proxmox installation.
 
 ## License
 
