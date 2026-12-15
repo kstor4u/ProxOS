@@ -159,16 +159,23 @@ proxmoxRouter.post('/servers/:id/guests/:node/:type/:vmid/actions', requireAdmin
     if (typeof upid !== 'string' || !/^UPID:[A-Za-z0-9._:@-]{1,240}$/.test(upid)) {
       throw new ProxmoxApiError('Proxmox a renvoyé un identifiant de tâche invalide.')
     }
-    await ProxmoxTask.create({
-      ownerId: req.session.userId,
-      serverId: connection._id,
-      node: req.params.node,
-      taskId: upid,
-      guestType: guestTypeResult.data,
-      vmid,
-      action,
-      status: 'running',
-    })
+    let trackingWarning = false
+    try {
+      await ProxmoxTask.create({
+        ownerId: req.session.userId,
+        serverId: connection._id,
+        node: req.params.node,
+        taskId: upid,
+        guestType: guestTypeResult.data,
+        vmid,
+        action,
+        status: 'running',
+      })
+    } catch {
+      // The remote action is already accepted. Do not report it as failed just
+      // because local task tracking could not be persisted.
+      trackingWarning = true
+    }
     await recordAuditEvent(req, {
       action: auditAction,
       targetType: 'guest',
@@ -176,7 +183,7 @@ proxmoxRouter.post('/servers/:id/guests/:node/:type/:vmid/actions', requireAdmin
       targetLabel: req.params.node + '/' + guestTypeResult.data + '/' + vmid,
       details: { serverId: String(connection._id), taskId: upid },
     })
-    res.status(202).json({ accepted: true, taskId: upid, action })
+    res.status(202).json({ accepted: true, taskId: upid, action, trackingWarning })
   } catch (error) {
     const message = error instanceof ProxmoxApiError ? error.message : 'Impossible d’exécuter cette action Proxmox.'
     res.status(502).json({ error: message })
