@@ -3,8 +3,8 @@ import { User } from '../models/User.js'
 import { asyncHandler } from './async-handler.js'
 
 /**
- * Re-checks the persisted role on every privileged request so a role change
- * takes effect immediately and a stale session cannot retain admin access.
+ * Re-checks both persisted role and session version on every privileged request.
+ * A role change therefore invalidates all sessions created before that change.
  */
 export const requireAdmin = asyncHandler(async (
   req: Request,
@@ -16,8 +16,10 @@ export const requireAdmin = asyncHandler(async (
     return
   }
 
-  const user = await User.findById(req.session.userId).select('role').exec()
-  if (!user) {
+  const user = await User.findById(req.session.userId).select('role sessionVersion').exec()
+  if (!user || (req.session.sessionVersion ?? 0) !== user.sessionVersion) {
+    req.session.destroy(() => undefined)
+    res.clearCookie('proxos.sid', { httpOnly: true, sameSite: 'strict', path: '/' })
     res.status(401).json({ error: 'Session invalide.' })
     return
   }
