@@ -16,7 +16,7 @@ interface GuestInfo { vmid: number; name?: string; status: string; cpu?: number;
 interface StorageInfo { storage: string; type?: string; active?: number; enabled?: number; used?: number; total?: number; avail?: number }
 interface RrdSample { time: number; cpu?: number; memused?: number; memtotal?: number; netin?: number; netout?: number }
 interface TaskLogEntry { n: number; t: string }
-interface TrackedTask { serverId: string; taskId: string; node: string; vmid: number; action: string }
+interface TrackedTask { serverId: string; taskId: string; node: string; vmid: number; action: string; guestType?: 'qemu'|'lxc'; status?: 'running'|'stopped'|'unknown'; exitStatus?: string; startedAt?: string; finishedAt?: string; createdAt?: string }
 interface TaskState { status: 'running' | 'stopped'; exitstatus?: string; startedAt?: string; finishedAt?: string }
 interface ResourceNode { node: string; status: string; maxcpu?: number; details?: { cpu?: number; uptime?: number; memory?: { used?: number; total?: number } }; qemu: GuestInfo[]; lxc: GuestInfo[]; storage: StorageInfo[]; rrd: RrdSample[]; rrdError?: string }
 interface NodeInfo { node: string; status: string; maxcpu?: number }
@@ -29,7 +29,7 @@ const guestConfig=ref<Record<string,string|number|boolean>>({}),guestConfigError
 const timeframe=ref<'hour'|'day'|'week'|'month'|'year'>('hour')
 const showForm=ref(false),loading=ref(false),testing=ref(false),error=ref(''),success=ref('')
 const guestActionLoading=ref(false),guestActionMessage=ref('')
-const activeTask=ref<TrackedTask|null>(null),taskState=ref<TaskState|null>(null),taskLog=ref<TaskLogEntry[]>([]),taskError=ref('')
+const activeTask=ref<TrackedTask|null>(null),taskState=ref<TaskState|null>(null),taskLog=ref<TaskLogEntry[]>([]),taskError=ref('')\nconst recentTasks=ref<TrackedTask[]>([]),tasksLoading=ref(false),tasksError=ref('')
 let taskPollTimer: ReturnType<typeof setInterval> | undefined
 let refreshTimer: ReturnType<typeof setInterval> | undefined
 const form=ref({name:'',baseUrl:'https://',username:'root@pam',tokenId:'',tokenSecret:''})
@@ -65,6 +65,26 @@ async function loadGuestConfig(){
   if(selectedServer.value===serverId&&selectedGuest.value?.node===guest.node&&selectedGuest.value.guest.vmid===guest.guest.vmid&&selectedGuest.value.type===guest.type)guestConfigLoading.value=false
  }
 }
+async function loadRecentTasks(serverId=selectedServer.value){
+ if(!serverId)return
+ tasksLoading.value=true;tasksError.value=''
+ try{
+  const r=await api.get<{tasks:TrackedTask[]}>('/proxmox/servers/'+serverId+'/tasks?limit=20')
+  if(selectedServer.value===serverId){
+   recentTasks.value=r.data.tasks??[]
+   if(!activeTask.value&&recentTasks.value.length){
+    const latest=recentTasks.value[0]
+    watchTask({...latest,serverId})
+   }
+  }
+ }catch(e){if(selectedServer.value===serverId)tasksError.value=apiError(e,'Historique des tâches indisponible.')}
+ finally{if(selectedServer.value===serverId)tasksLoading.value=false}
+}
+function selectRecentTask(task:TrackedTask){
+ watchTask({...task,serverId:selectedServer.value})
+}
+function taskActionLabel(action:string){return action==='start'?'Démarrage':action==='shutdown'?'Arrêt propre':'Redémarrage'}
+function taskStatusLabel(status?:string){return status==='running'?'En cours':status==='stopped'?'Terminée':status==='unknown'?'Inconnu':'Non vérifié'}
 function stopTaskPolling(){if(taskPollTimer){clearInterval(taskPollTimer);taskPollTimer=undefined}}
 async function refreshTask(){
  const task=activeTask.value
@@ -127,7 +147,7 @@ async function loadResources(silent=false) {
  } catch(e) { if(!silent)error.value=apiError(e,'Impossible de récupérer les ressources Proxmox.') }
  finally {refreshing.value=false}
 }
-function selectServer(id:string){stopTaskPolling();activeTask.value=null;taskState.value=null;taskLog.value=[];taskError.value='';selectedServer.value=id;resources.value=[];selectedGuest.value=null;guestRrd.value=[];guestRrdError.value='';guestConfig.value={};guestConfigError.value='';if(id)void loadResources()}
+function selectServer(id:string){stopTaskPolling();activeTask.value=null;taskState.value=null;taskLog.value=[];taskError.value='';recentTasks.value=[];tasksError.value='';selectedServer.value=id;resources.value=[];selectedGuest.value=null;guestRrd.value=[];guestRrdError.value='';guestConfig.value={};guestConfigError.value='';if(id){void loadResources();void loadRecentTasks(id)}}
 function bytes(v?:number){if(v===undefined)return'—';const u=['o','Ko','Mo','Go','To'];let n=v,i=0;while(n>=1024&&i<u.length-1){n/=1024;i++}return n.toFixed(1)+' '+u[i]}
 function percent(v?:number,t?:number){return v!==undefined&&t?Math.min(100,Math.round(v/t*100)):0}
 async function addServer(){error.value='';success.value='';loading.value=true;try{const r=await api.post<{server:Server}>('/proxmox/servers',form.value);servers.value.unshift(r.data.server);form.value={name:'',baseUrl:'https://',username:'root@pam',tokenId:'',tokenSecret:''};showForm.value=false;selectServer(r.data.server.id);success.value='Serveur enregistré. Le secret est chiffré côté serveur.'}catch(e){error.value=apiError(e,'Impossible d’enregistrer ce serveur.')}finally{loading.value=false}}
@@ -135,7 +155,7 @@ async function testServer(){if(!selectedServer.value)return;error.value='';succe
 async function removeServer(){if(!selectedServer.value||!window.confirm('Supprimer ce serveur enregistré ?'))return;try{await api.delete('/proxmox/servers/'+selectedServer.value);servers.value=servers.value.filter(s=>s.id!==selectedServer.value);selectedServer.value='';resources.value=[];success.value='Serveur supprimé.'}catch(e){error.value=apiError(e,'Suppression impossible.')}}
 async function logout(){try{await auth.logout()}finally{await router.replace('/login')}}
 function startAutoRefresh(){if(refreshTimer)clearInterval(refreshTimer);refreshTimer=setInterval(()=>{if(autoRefresh.value&&selectedServer.value)void loadResources(true)},refreshSeconds*1000)}
-onMounted(async()=>{try{await loadServers();if(servers.value.length&&!selectedServer.value){selectedServer.value=servers.value[0].id;await loadResources()}}catch(e){error.value=apiError(e,'Impossible de charger les serveurs.')}startAutoRefresh()})
+onMounted(async()=>{try{await loadServers();if(servers.value.length&&!selectedServer.value){selectedServer.value=servers.value[0].id;await Promise.all([loadResources(),loadRecentTasks(servers.value[0].id)])}}catch(e){error.value=apiError(e,'Impossible de charger les serveurs.')}startAutoRefresh()})
 onUnmounted(()=>{if(refreshTimer)clearInterval(refreshTimer);stopTaskPolling()})
 </script>
 <template>
@@ -148,6 +168,25 @@ onUnmounted(()=>{if(refreshTimer)clearInterval(refreshTimer);stopTaskPolling()})
 <div class="server-toolbar"><select :value="selectedServer" aria-label="Sélectionner un serveur" @change="selectServer(($event.target as HTMLSelectElement).value)"><option value="">Sélectionner un serveur</option><option v-for="s in servers" :key="s.id" :value="s.id">{{s.name}} — {{s.baseUrl}}</option></select><button class="primary-button" :disabled="!selectedServer||refreshing" @click="loadResources()">{{refreshing?'Actualisation…':'Actualiser maintenant'}}</button><button v-if="auth.user?.role==='admin'" class="text-button" :disabled="!selectedServer||testing" @click="testServer">{{testing?'Test…':'Tester la connexion'}}</button><button v-if="auth.user?.role==='admin'" class="danger-button" :disabled="!selectedServer" @click="removeServer">Supprimer</button></div>
 <div class="refresh-status"><label class="toggle-label"><input v-model="autoRefresh" type="checkbox"> Actualisation automatique (30 s)</label><label class="toggle-label">Historique <select v-model="timeframe" :disabled="refreshing" @change="loadResources()"><option value="hour">1 heure</option><option value="day">24 heures</option><option value="week">7 jours</option><option value="month">30 jours</option><option value="year">1 an</option></select></label><small class="muted">Dernière mise à jour : {{fetchedAt?new Date(fetchedAt).toLocaleTimeString():'—'}}</small></div>
 <div class="server-list"><article v-for="s in servers" :key="s.id" class="server-row" :class="{selected:selectedServer===s.id}" @click="selectServer(s.id)"><span class="server-dot" :class="s.lastStatus"></span><div><strong>{{s.name}}</strong><small>{{s.baseUrl}}</small></div><span class="status-text">{{s.lastStatus==='online'?'En ligne':s.lastStatus==='offline'?'Hors ligne':'Non testé'}}</span></article></div>
+<section v-if="selectedServer" class="task-history">
+ <div class="section-heading"><div><p class="eyebrow">OPÉRATIONS</p><h3>Dernières tâches Proxmox</h3></div><button class="text-button" :disabled="tasksLoading" @click="loadRecentTasks()">{{tasksLoading?'Chargement…':'Actualiser'}}</button></div>
+ <p v-if="tasksError" class="notice error-notice">{{tasksError}}</p>
+ <p v-else-if="tasksLoading&&!recentTasks.length" class="muted">Chargement de l’historique…</p>
+ <p v-else-if="!recentTasks.length" class="muted">Aucune tâche enregistrée pour ce serveur.</p>
+ <div v-else class="task-history-list">
+  <button v-for="task in recentTasks" :key="task.taskId" class="task-history-row" :class="{selected:activeTask?.taskId===task.taskId}" @click="selectRecentTask(task)">
+   <span><strong>{{taskActionLabel(task.action)}} · {{task.guestType==='qemu'?'VM':'CT'}} {{task.vmid}}</strong><small>{{task.node}} · {{task.createdAt?new Date(task.createdAt).toLocaleString():'Date inconnue'}}</small></span>
+   <span class="task-history-status">{{taskStatusLabel(task.status)}}</span>
+  </button>
+ </div>
+ <div v-if="activeTask&&activeTask.serverId===selectedServer" class="task-tracker" aria-live="polite">
+  <div class="section-heading"><div><h3>Journal de la tâche</h3><small class="muted">{{activeTask.taskId}}</small></div><strong>{{taskStatusLabel(taskState?.status)}}</strong></div>
+  <p v-if="taskState?.exitstatus" class="muted">Résultat : {{taskState.exitstatus}}</p>
+  <p v-if="taskError" class="notice error-notice">{{taskError}}</p>
+  <pre v-if="taskLog.length" class="task-log">{{taskLog.map(line=>line.t).join('\\n')}}</pre>
+  <p v-else-if="!taskError" class="muted">Aucune ligne de journal disponible pour le moment.</p>
+ </div>
+</section>
 <div v-if="resources.length" class="resource-inventory"><div class="section-heading"><div><p class="eyebrow">INVENTAIRE EN DIRECT</p><h2>Nœuds et machines</h2></div><small class="muted">{{resources.length}} nœud(s)</small></div>
 <article v-for="node in resources" :key="node.node" class="node-card"><div class="node-heading"><strong>{{node.node}} — {{node.status}}</strong><small class="muted">{{node.maxcpu??'—'}} CPU · uptime {{Math.floor((node.details?.uptime??0)/86400)}} j</small></div>
 <div class="usage-grid"><div class="usage-card"><div><span>CPU</span><strong>{{Math.round((node.details?.cpu??0)*100)}}%</strong></div><div class="resource-bar"><span :style="{width:Math.min(100,(node.details?.cpu??0)*100)+'%'}"></span></div></div><div class="usage-card"><div><span>Mémoire</span><strong>{{percent(node.details?.memory?.used,node.details?.memory?.total)}}%</strong></div><div class="resource-bar"><span :style="{width:percent(node.details?.memory?.used,node.details?.memory?.total)+'%'}"></span></div><small>{{bytes(node.details?.memory?.used)}} / {{bytes(node.details?.memory?.total)}}</small></div></div>
@@ -163,13 +202,6 @@ onUnmounted(()=>{if(refreshTimer)clearInterval(refreshTimer);stopTaskPolling()})
   <button v-if="selectedGuest.guest.status==='running'" class="text-button" :disabled="guestActionLoading" @click="runGuestAction('reboot')">{{guestActionLoading?'Envoi…':'Redémarrer'}}</button>
  </div>
  <p v-if="guestActionMessage" class="notice success-notice" role="status">{{guestActionMessage}}</p>
- <section v-if="activeTask&&activeTask.serverId===selectedServer" class="task-tracker" aria-live="polite">
-  <div class="section-heading"><div><h3>Suivi de la tâche Proxmox</h3><small class="muted">{{activeTask.taskId}}</small></div><strong>{{taskState?.status==='stopped'?'Terminée':taskState?.status==='running'?'En cours':'Récupération…'}}</strong></div>
-  <p v-if="taskState?.exitstatus" class="muted">Résultat : {{taskState.exitstatus}}</p>
-  <p v-if="taskError" class="notice error-notice">{{taskError}}</p>
-  <pre v-if="taskLog.length" class="task-log">{{taskLog.map(line=>line.t).join('\\n')}}</pre>
-  <p v-else-if="!taskError" class="muted">En attente des premières lignes du journal…</p>
- </section>
  <h3>Configuration</h3>
  <p v-if="guestConfigLoading" class="muted">Chargement de la configuration…</p>
  <p v-else-if="guestConfigError" class="muted">Configuration indisponible : {{guestConfigError}}</p>
