@@ -92,8 +92,8 @@ proxmoxProvisioningRouter.get('/servers/:id/nodes/:node/provisioning-options', a
         try { return await client.getStorageContent(node, s.storage, 'iso') } catch { return [] }
       })),
     ])
-    const templates = templateResults.flat().filter(item => typeof item.volid === 'string' && /^([A-Za-z0-9][A-Za-z0-9._-]{0,63}):vztmpl\\/[A-Za-z0-9._+/-]{1,220}\\.tar\\.(?:gz|zst|xz)$/.test(item.volid))
-    const isos = isoResults.flat().filter(item => typeof item.volid === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}:iso\\/[A-Za-z0-9][A-Za-z0-9._+-]{0,180}\\.iso$/i.test(item.volid))
+    const templates = templateResults.flat().filter(item => typeof item.volid === 'string' && /^([A-Za-z0-9][A-Za-z0-9._-]{0,63}):vztmpl\/[A-Za-z0-9._+/-]{1,220}\.tar\.(?:gz|zst|xz)$/.test(item.volid))
+    const isos = isoResults.flat().filter(item => typeof item.volid === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}:iso\/[A-Za-z0-9][A-Za-z0-9._+-]{0,180}\.iso$/i.test(item.volid))
     res.setHeader('Cache-Control', 'no-store')
     res.json({ diskStorages, templateStorages: templateStorages.map(s => ({ storage: s.storage })), templates: templates.map(t => ({ volid: t.volid, size: t.size })), isoStorages: isoStorages.map(s => ({ storage: s.storage })), isos: isos.map(t => ({ volid: t.volid, size: t.size })) })
   } catch (error) {
