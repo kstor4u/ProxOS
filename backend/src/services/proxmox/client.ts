@@ -14,7 +14,7 @@ export interface ProxmoxVersion {
 }
 
 export interface ProxmoxNodeStatus { cpu?: number; uptime?: number; memory?: { used?: number; total?: number; free?: number } }
-export interface ProxmoxGuest { vmid: number; name?: string; status: string; cpu?: number; maxcpu?: number; mem?: number; maxmem?: number; disk?: number; maxdisk?: number; uptime?: number }
+export interface ProxmoxStorage { storage: string; type?: string; content?: string; active?: number; enabled?: number; used?: number; total?: number; avail?: number }\nexport interface ProxmoxGuest { vmid: number; name?: string; status: string; cpu?: number; maxcpu?: number; mem?: number; maxmem?: number; disk?: number; maxdisk?: number; uptime?: number }
 
 export interface ProxmoxNode {
   node: string
