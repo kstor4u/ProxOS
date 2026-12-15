@@ -54,7 +54,7 @@ async function testServer(){if(!selectedServer.value)return;error.value='';succe
 async function removeServer(){if(!selectedServer.value||!window.confirm('Supprimer ce serveur enregistré ?'))return;try{await api.delete('/proxmox/servers/'+selectedServer.value);servers.value=servers.value.filter(s=>s.id!==selectedServer.value);selectedServer.value='';resources.value=[];success.value='Serveur supprimé.'}catch(e){error.value=apiError(e,'Suppression impossible.')}}
 async function logout(){try{await auth.logout()}finally{await router.replace('/login')}}
 function startAutoRefresh(){if(refreshTimer)clearInterval(refreshTimer);refreshTimer=setInterval(()=>{if(autoRefresh.value&&selectedServer.value)void loadResources(true)},refreshSeconds*1000)}
-onMounted(async()=>{try{await loadServers()}catch(e){error.value=apiError(e,'Impossible de charger les serveurs.')}startAutoRefresh()})
+onMounted(async()=>{try{await loadServers();if(servers.value.length&&!selectedServer.value){selectedServer.value=servers.value[0].id;await loadResources()}}catch(e){error.value=apiError(e,'Impossible de charger les serveurs.')}startAutoRefresh()})
 onUnmounted(()=>{if(refreshTimer)clearInterval(refreshTimer)})
 </script>
 <template>
