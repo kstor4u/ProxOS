@@ -149,7 +149,7 @@ proxmoxRouter.post('/servers/:id/guests/:node/:type/:vmid/actions', requireAdmin
     const tokenSecret = decryptSecret({ ciphertext: connection.encryptedTokenSecret, iv: connection.encryptionIv, authTag: connection.encryptionAuthTag })
     const client = new ProxmoxClient({ baseUrl: connection.baseUrl, username: connection.username, tokenId: connection.tokenId, tokenSecret }, fetch, 8_000, env.PROXMOX_ALLOWED_CIDRS)
     const upid = await client.runGuestAction(req.params.node, guestTypeResult.data, vmid, action)
-    if (typeof upid !== 'string' || !/^UPID:[A-Za-z0-9._:-]{1,240}$/.test(upid)) {
+    if (typeof upid !== 'string' || !/^UPID:[A-Za-z0-9._:@-]{1,240}$/.test(upid)) {
       throw new ProxmoxApiError('Proxmox a renvoyé un identifiant de tâche invalide.')
     }
     await recordAuditEvent(req, {
