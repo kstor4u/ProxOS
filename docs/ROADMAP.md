@@ -34,3 +34,4 @@
 - [ ] Optional HIS adapter for explicitly supported workflows
 - [x] Optional Telegram bot interface with Telegram-ID allowlist, role mapping, confirmation and audit
 - [ ] English localization
+- [ ] Host Wi-Fi, captive portal and VPN management (architecture proposal: [HOST_NETWORK_DESIGN.md](HOST_NETWORK_DESIGN.md); requires staged delivery and security review)
