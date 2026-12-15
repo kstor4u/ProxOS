@@ -7,6 +7,7 @@ import { requireAdmin } from '../middleware/require-admin.js'
 import { User } from '../models/User.js'
 import { ServerConnection } from '../models/ServerConnection.js'
 import { recordAuditEvent } from '../services/audit/record.js'
+import { withAdminMutationLock } from '../services/security/admin-mutation-lock.js'
 
 export const usersRouter = Router()
 usersRouter.use(requireAdmin)
@@ -44,22 +45,31 @@ usersRouter.post('/', asyncHandler(async (req, res) => {
     return
   }
 
-  try {
-    const passwordHash = await argon2.hash(parsed.data.password, { type: argon2.argon2id })
-    const user = await User.create({
-      email: parsed.data.email,
-      passwordHash,
-      role: parsed.data.role,
-      isInitialAdmin: false,
-    })
-    await recordAuditEvent(req, { action: 'user.create', targetType: 'user', targetId: String(user._id), targetLabel: user.email, details: { role: user.role } })
-    res.status(201).json({ user: publicUser(user) })
-  } catch (error) {
-    if (error && typeof error === 'object' && 'code' in error && error.code === 11000) {
-      res.status(409).json({ error: 'Cette adresse email est déjà utilisée.' })
-      return
+  const createUser = async () => {
+    try {
+      const passwordHash = await argon2.hash(parsed.data.password, { type: argon2.argon2id })
+      const user = await User.create({
+        email: parsed.data.email,
+        passwordHash,
+        role: parsed.data.role,
+        isInitialAdmin: false,
+      })
+      await recordAuditEvent(req, { action: 'user.create', targetType: 'user', targetId: String(user._id), targetLabel: user.email, details: { role: user.role } })
+      res.status(201).json({ user: publicUser(user) })
+    } catch (error) {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 11000) {
+        res.status(409).json({ error: 'Cette adresse email est déjà utilisée.' })
+        return
+      }
+      throw error
     }
-    throw error
+  }
+
+  // Admin creation must not race with a last-admin demotion or deletion.
+  if (parsed.data.role === 'admin') {
+    await withAdminMutationLock(createUser)
+  } else {
+    await createUser()
   }
 }))
 
@@ -74,30 +84,33 @@ usersRouter.patch('/:id/role', asyncHandler(async (req, res) => {
     return
   }
 
-  const user = await User.findById(req.params.id)
-  if (!user) {
-    res.status(404).json({ error: 'Utilisateur introuvable.' })
-    return
-  }
-
-  if (req.params.id === req.session.userId && user.role !== parsed.data.role) {
-    res.status(409).json({ error: 'Tu ne peux pas modifier ton propre rôle.' })
-    return
-  }
-
-  if (user.role === 'admin' && parsed.data.role === 'user') {
-    const adminCount = await User.countDocuments({ role: 'admin' })
-    if (adminCount <= 1) {
-      res.status(409).json({ error: 'Impossible de rétrograder le dernier administrateur.' })
+  await withAdminMutationLock(async () => {
+    // Re-read under the lock: the role may have changed while waiting.
+    const user = await User.findById(req.params.id)
+    if (!user) {
+      res.status(404).json({ error: 'Utilisateur introuvable.' })
       return
     }
-  }
 
-  const previousRole = user.role
-  user.role = parsed.data.role
-  await user.save()
-  await recordAuditEvent(req, { action: 'user.role.update', targetType: 'user', targetId: String(user._id), targetLabel: user.email, details: { previousRole, newRole: user.role } })
-  res.json({ user: publicUser(user) })
+    if (req.params.id === req.session.userId && user.role !== parsed.data.role) {
+      res.status(409).json({ error: 'Tu ne peux pas modifier ton propre rôle.' })
+      return
+    }
+
+    if (user.role === 'admin' && parsed.data.role === 'user') {
+      const adminCount = await User.countDocuments({ role: 'admin' })
+      if (adminCount <= 1) {
+        res.status(409).json({ error: 'Impossible de rétrograder le dernier administrateur.' })
+        return
+      }
+    }
+
+    const previousRole = user.role
+    user.role = parsed.data.role
+    await user.save()
+    await recordAuditEvent(req, { action: 'user.role.update', targetType: 'user', targetId: String(user._id), targetLabel: user.email, details: { previousRole, newRole: user.role } })
+    res.json({ user: publicUser(user) })
+  })
 }))
 
 usersRouter.delete('/:id', asyncHandler(async (req, res) => {
@@ -110,23 +123,26 @@ usersRouter.delete('/:id', asyncHandler(async (req, res) => {
     return
   }
 
-  const user = await User.findById(req.params.id)
-  if (!user) {
-    res.status(404).json({ error: 'Utilisateur introuvable.' })
-    return
-  }
-
-  if (user.role === 'admin') {
-    const adminCount = await User.countDocuments({ role: 'admin' })
-    if (adminCount <= 1) {
-      res.status(409).json({ error: 'Impossible de supprimer le dernier administrateur.' })
+  await withAdminMutationLock(async () => {
+    // Re-read under the lock so concurrent role changes cannot stale this check.
+    const user = await User.findById(req.params.id)
+    if (!user) {
+      res.status(404).json({ error: 'Utilisateur introuvable.' })
       return
     }
-  }
 
-  // Remove the deleted account's encrypted Proxmox credentials as well.
-  await ServerConnection.deleteMany({ ownerId: user._id })
-  await user.deleteOne()
-  await recordAuditEvent(req, { action: 'user.delete', targetType: 'user', targetId: String(user._id), targetLabel: user.email, details: { role: user.role } })
-  res.status(204).end()
+    if (user.role === 'admin') {
+      const adminCount = await User.countDocuments({ role: 'admin' })
+      if (adminCount <= 1) {
+        res.status(409).json({ error: 'Impossible de supprimer le dernier administrateur.' })
+        return
+      }
+    }
+
+    // Remove the deleted account's encrypted Proxmox credentials as well.
+    await ServerConnection.deleteMany({ ownerId: user._id })
+    await user.deleteOne()
+    await recordAuditEvent(req, { action: 'user.delete', targetType: 'user', targetId: String(user._id), targetLabel: user.email, details: { role: user.role } })
+    res.status(204).end()
+  })
 }))
