@@ -139,3 +139,9 @@ p { line-height: 1.6; }
 
 .guest-actions{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0 8px}
 .guest-actions button{min-width:130px}
+
+
+.task-tracker{margin:1rem 0;padding:1rem;border:1px solid #334155;border-radius:12px;background:#0b1220}
+.task-tracker .section-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:1rem}
+.task-tracker .section-heading strong{white-space:nowrap;color:#93c5fd}
+.task-log{max-height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:1rem;border-radius:8px;background:#050a12;color:#cbd5e1;font:0.82rem/1.5 ui-monospace,SFMono-Regular,monospace}
