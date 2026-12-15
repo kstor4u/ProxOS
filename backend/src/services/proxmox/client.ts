@@ -16,6 +16,7 @@ export interface ProxmoxVersion {
 export interface ProxmoxNodeStatus { cpu?: number; uptime?: number; memory?: { used?: number; total?: number; free?: number } }
 export interface ProxmoxStorage { storage: string; type?: string; content?: string; active?: number; enabled?: number; used?: number; total?: number; avail?: number }
 export type ProxmoxRrdTimeframe = 'hour' | 'day' | 'week' | 'month' | 'year'
+export type ProxmoxGuestType = 'qemu' | 'lxc'
 export interface ProxmoxRrdSample { time: number; cpu?: number; memused?: number; memtotal?: number; netin?: number; netout?: number }
 export interface ProxmoxGuest { vmid: number; name?: string; status: string; cpu?: number; maxcpu?: number; mem?: number; maxmem?: number; disk?: number; maxdisk?: number; uptime?: number }
 
@@ -129,4 +130,12 @@ export class ProxmoxClient {
     const query = new URLSearchParams({ timeframe, cf: 'AVERAGE' })
     return this.get<ProxmoxRrdSample[]>('/nodes/' + encodeURIComponent(node) + '/rrddata?' + query.toString())
   }
+  getGuestRrdData(node: string, guestType: ProxmoxGuestType, vmid: number, timeframe: ProxmoxRrdTimeframe): Promise<ProxmoxRrdSample[]> {
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(node) || !Number.isSafeInteger(vmid) || vmid < 100) {
+      throw new ProxmoxApiError('Identifiant de machine Proxmox invalide.')
+    }
+    const query = new URLSearchParams({ timeframe, cf: 'AVERAGE' })
+    return this.get<ProxmoxRrdSample[]>('/nodes/' + encodeURIComponent(node) + '/' + guestType + '/' + vmid + '/rrddata?' + query.toString())
+  }
+
 }
