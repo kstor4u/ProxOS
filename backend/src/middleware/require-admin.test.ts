@@ -7,20 +7,21 @@ vi.mock('../models/User.js', () => ({
   User: { findById: vi.fn() },
 }))
 
-function harness(userId?: string) {
-  const req = { session: { userId } } as unknown as Request
+function harness(userId?: string, sessionVersion?: number) {
+  const req = { session: { userId, sessionVersion, destroy: vi.fn((cb) => cb?.()) } } as unknown as Request
   const res = {
     status: vi.fn().mockReturnThis(),
     json: vi.fn().mockReturnThis(),
+    clearCookie: vi.fn().mockReturnThis(),
   } as unknown as Response
   const next = vi.fn() as NextFunction
   return { req, res, next }
 }
 
-function mockRole(role: 'admin' | 'user' | null) {
+function mockUser(user: { role: 'admin' | 'user'; sessionVersion?: number } | null) {
   vi.mocked(User.findById).mockReturnValue({
     select: vi.fn().mockReturnValue({
-      exec: vi.fn().mockResolvedValue(role ? { role } : null),
+      exec: vi.fn().mockResolvedValue(user),
     }),
   } as never)
 }
@@ -36,25 +37,34 @@ describe('requireAdmin', () => {
   })
 
   it('rejects a deleted or invalid account', async () => {
-    mockRole(null)
+    mockUser(null)
     const h = harness('missing-user')
     await requireAdmin(h.req, h.res, h.next)
-    await vi.waitFor(() => expect(h.res.status).toHaveBeenCalledWith(401))
+    expect(h.res.status).toHaveBeenCalledWith(401)
+    expect(h.next).not.toHaveBeenCalled()
+  })
+
+  it('rejects sessions invalidated by a role change', async () => {
+    mockUser({ role: 'admin', sessionVersion: 3 })
+    const h = harness('admin-1', 2)
+    await requireAdmin(h.req, h.res, h.next)
+    expect(h.res.status).toHaveBeenCalledWith(401)
+    expect(h.req.session.destroy).toHaveBeenCalledOnce()
     expect(h.next).not.toHaveBeenCalled()
   })
 
   it('rejects regular users', async () => {
-    mockRole('user')
+    mockUser({ role: 'user', sessionVersion: 0 })
     const h = harness('user-1')
     await requireAdmin(h.req, h.res, h.next)
-    await vi.waitFor(() => expect(h.res.status).toHaveBeenCalledWith(403))
+    expect(h.res.status).toHaveBeenCalledWith(403)
     expect(h.next).not.toHaveBeenCalled()
   })
 
-  it('allows administrators', async () => {
-    mockRole('admin')
-    const h = harness('admin-1')
+  it('allows administrators with a current session version', async () => {
+    mockUser({ role: 'admin', sessionVersion: 2 })
+    const h = harness('admin-1', 2)
     await requireAdmin(h.req, h.res, h.next)
-    await vi.waitFor(() => expect(h.next).toHaveBeenCalledOnce())
+    expect(h.next).toHaveBeenCalledOnce()
   })
 })
