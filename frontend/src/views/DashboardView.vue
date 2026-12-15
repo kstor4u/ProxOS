@@ -22,6 +22,7 @@ const servers=ref<Server[]>([]),selectedServer=ref(''),nodes=ref<NodeInfo[]>([])
 const fetchedAt=ref(''),refreshing=ref(false),autoRefresh=ref(true),refreshSeconds=30
 const selectedGuest=ref<{node:string;type:'qemu'|'lxc';guest:GuestInfo}|null>(null)
 const guestRrd=ref<RrdSample[]>([]),guestRrdError=ref(''),guestRrdLoading=ref(false)
+const guestConfig=ref<Record<string,string|number|boolean>>({}),guestConfigError=ref(''),guestConfigLoading=ref(false)
 const timeframe=ref<'hour'|'day'|'week'|'month'|'year'>('hour')
 const showForm=ref(false),loading=ref(false),testing=ref(false),error=ref(''),success=ref('')
 let refreshTimer: ReturnType<typeof setInterval> | undefined
@@ -45,9 +46,23 @@ async function loadGuestRrd(){
  } catch(e) {guestRrdError.value=apiError(e,'Historique de cette machine indisponible.')}
  finally {guestRrdLoading.value=false}
 }
+async function loadGuestConfig(){
+ if(!selectedServer.value||!selectedGuest.value)return
+ const guest=selectedGuest.value,serverId=selectedServer.value
+ guestConfigLoading.value=true;guestConfigError.value='';guestConfig.value={}
+ try {
+  const r=await api.get<{config:Record<string,string|number|boolean>}>('/proxmox/servers/'+serverId+'/guests/'+encodeURIComponent(guest.node)+'/'+guest.type+'/'+guest.guest.vmid+'/config')
+  if(selectedServer.value===serverId&&selectedGuest.value?.node===guest.node&&selectedGuest.value.guest.vmid===guest.guest.vmid&&selectedGuest.value.type===guest.type)guestConfig.value=r.data.config??{}
+ } catch(e) {
+  if(selectedServer.value===serverId&&selectedGuest.value?.node===guest.node&&selectedGuest.value.guest.vmid===guest.guest.vmid&&selectedGuest.value.type===guest.type)guestConfigError.value=apiError(e,'Configuration de cette machine indisponible.')
+ } finally {
+  if(selectedServer.value===serverId&&selectedGuest.value?.node===guest.node&&selectedGuest.value.guest.vmid===guest.guest.vmid&&selectedGuest.value.type===guest.type)guestConfigLoading.value=false
+ }
+}
+function configLabel(key:string){return key.replace(/(\\d+)/g,' $1').replace(/^./,letter=>letter.toUpperCase())}
 function toggleGuest(node:string,type:'qemu'|'lxc',guest:GuestInfo){
- if(selectedGuest.value?.node===node&&selectedGuest.value.type===type&&selectedGuest.value.guest.vmid===guest.vmid){selectedGuest.value=null;guestRrd.value=[];guestRrdError.value='';return}
- selectedGuest.value={node,type,guest};void loadGuestRrd()
+ if(selectedGuest.value?.node===node&&selectedGuest.value.type===type&&selectedGuest.value.guest.vmid===guest.vmid){selectedGuest.value=null;guestRrd.value=[];guestRrdError.value='';guestConfig.value={};guestConfigError.value='';return}
+ selectedGuest.value={node,type,guest};void loadGuestRrd();void loadGuestConfig()
 }
 async function loadResources(silent=false) {
  if(!selectedServer.value||refreshing.value)return
@@ -62,7 +77,7 @@ async function loadResources(silent=false) {
  } catch(e) { if(!silent)error.value=apiError(e,'Impossible de récupérer les ressources Proxmox.') }
  finally {refreshing.value=false}
 }
-function selectServer(id:string){selectedServer.value=id;resources.value=[];selectedGuest.value=null;guestRrd.value=[];guestRrdError.value='';if(id)void loadResources()}
+function selectServer(id:string){selectedServer.value=id;resources.value=[];selectedGuest.value=null;guestRrd.value=[];guestRrdError.value='';guestConfig.value={};guestConfigError.value='';if(id)void loadResources()}
 function bytes(v?:number){if(v===undefined)return'—';const u=['o','Ko','Mo','Go','To'];let n=v,i=0;while(n>=1024&&i<u.length-1){n/=1024;i++}return n.toFixed(1)+' '+u[i]}
 function percent(v?:number,t?:number){return v!==undefined&&t?Math.min(100,Math.round(v/t*100)):0}
 async function addServer(){error.value='';success.value='';loading.value=true;try{const r=await api.post<{server:Server}>('/proxmox/servers',form.value);servers.value.unshift(r.data.server);form.value={name:'',baseUrl:'https://',username:'root@pam',tokenId:'',tokenSecret:''};showForm.value=false;selectServer(r.data.server.id);success.value='Serveur enregistré. Le secret est chiffré côté serveur.'}catch(e){error.value=apiError(e,'Impossible d’enregistrer ce serveur.')}finally{loading.value=false}}
@@ -90,8 +105,13 @@ onUnmounted(()=>{if(refreshTimer)clearInterval(refreshTimer)})
 <div class="storage-list"><h3>Stockages</h3><article v-for="disk in node.storage" :key="disk.storage" class="storage-row"><div class="storage-title"><strong>{{disk.storage}}</strong><small>{{disk.type||'stockage'}} · {{bytes(disk.used)}} / {{bytes(disk.total)}}</small></div><strong>{{percent(disk.used,disk.total)}}%</strong><div class="resource-bar"><span :style="{width:percent(disk.used,disk.total)+'%'}"></span></div></article><p v-if="!node.storage.length" class="muted">Aucun stockage remonté par l’API.</p></div>
 <div class="guest-columns"><div><h3>Machines virtuelles QEMU <span>{{node.qemu.length}}</span></h3><article v-for="g in node.qemu" :key="'q'+g.vmid" class="guest-row" :class="{selected:selectedGuest?.node===node.node&&selectedGuest?.type==='qemu'&&selectedGuest?.guest.vmid===g.vmid}" role="button" tabindex="0" @click="toggleGuest(node.node,'qemu',g)" @keydown.enter="toggleGuest(node.node,'qemu',g)"><div><strong>{{g.name||'VM '+g.vmid}}</strong><small>ID {{g.vmid}} · {{g.status}}</small></div><small>{{bytes(g.mem)}} / {{bytes(g.maxmem)}}</small></article><p v-if="!node.qemu.length" class="muted">Aucune VM.</p></div><div><h3>Conteneurs LXC <span>{{node.lxc.length}}</span></h3><article v-for="g in node.lxc" :key="'l'+g.vmid" class="guest-row" :class="{selected:selectedGuest?.node===node.node&&selectedGuest?.type==='lxc'&&selectedGuest?.guest.vmid===g.vmid}" role="button" tabindex="0" @click="toggleGuest(node.node,'lxc',g)" @keydown.enter="toggleGuest(node.node,'lxc',g)"><div><strong>{{g.name||'CT '+g.vmid}}</strong><small>ID {{g.vmid}} · {{g.status}}</small></div><small>{{bytes(g.mem)}} / {{bytes(g.maxmem)}}</small></article><p v-if="!node.lxc.length" class="muted">Aucun conteneur.</p></div></div>
 <div v-if="selectedGuest?.node===node.node" class="chart-panel guest-detail-panel">
- <div class="section-heading"><div><p class="eyebrow">DÉTAIL DE LA MACHINE</p><h3>{{selectedGuest.guest.name||((selectedGuest.type==='qemu'?'VM ':'CT ')+selectedGuest.guest.vmid)}}</h3></div><button class="text-button" @click="selectedGuest=null;guestRrd=[];guestRrdError=''">Fermer</button></div>
+ <div class="section-heading"><div><p class="eyebrow">DÉTAIL DE LA MACHINE</p><h3>{{selectedGuest.guest.name||((selectedGuest.type==='qemu'?'VM ':'CT ')+selectedGuest.guest.vmid)}}</h3></div><button class="text-button" @click="selectedGuest=null;guestRrd=[];guestRrdError='';guestConfig={};guestConfigError=''">Fermer</button></div>
  <div class="usage-grid"><div class="usage-card"><div><span>État</span><strong>{{selectedGuest.guest.status}}</strong></div></div><div class="usage-card"><div><span>Mémoire</span><strong>{{bytes(selectedGuest.guest.mem)}} / {{bytes(selectedGuest.guest.maxmem)}}</strong></div></div><div class="usage-card"><div><span>CPU alloué</span><strong>{{selectedGuest.guest.maxcpu??'—'}}</strong></div></div><div class="usage-card"><div><span>Disque</span><strong>{{bytes(selectedGuest.guest.disk)}} / {{bytes(selectedGuest.guest.maxdisk)}}</strong></div></div></div>
+ <h3>Configuration</h3>
+ <p v-if="guestConfigLoading" class="muted">Chargement de la configuration…</p>
+ <p v-else-if="guestConfigError" class="muted">Configuration indisponible : {{guestConfigError}}</p>
+ <div v-else-if="Object.keys(guestConfig).length" class="guest-config-grid"><div v-for="(value,key) in guestConfig" :key="key" class="guest-config-item"><span>{{configLabel(String(key))}}</span><strong>{{value}}</strong></div></div>
+ <p v-else class="muted">Aucun paramètre de configuration disponible.</p>
  <h3>Historique de la machine</h3><p v-if="guestRrdLoading" class="muted">Chargement des métriques…</p><p v-else-if="guestRrdError" class="muted">Historique indisponible : {{guestRrdError}}</p><VChart v-else-if="guestRrd.length" class="resource-chart" :option="chartOption(guestRrd)" autoresize /><p v-else class="muted">Aucune mesure historique disponible pour cette machine sur cette période.</p>
 </div>
 </article></div>
