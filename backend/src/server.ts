@@ -5,6 +5,7 @@ import { env } from './config/env.js'
 import { connectDatabase } from './config/database.js'
 import { getSocketUserId, hasActiveSocketUser } from './socket/auth.js'
 import { User } from './models/User.js'
+import { startTelegramBot } from './services/telegram/bot.js'
 
 const httpServer = createServer(app)
 const io = new Server(httpServer, {
@@ -72,6 +73,7 @@ io.on('connection', (socket) => {
 
 connectDatabase()
   .then(() => {
+    startTelegramBot()
     httpServer.listen(env.PORT, () => {
       console.log(`ProxOS API listening on port ${env.PORT}`)
     })

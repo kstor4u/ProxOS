@@ -1,0 +1,329 @@
+import { randomBytes } from 'node:crypto'
+import { isValidObjectId } from 'mongoose'
+import { env } from '../../config/env.js'
+import { User } from '../../models/User.js'
+import { ServerConnection } from '../../models/ServerConnection.js'
+import { ProxmoxTask } from '../../models/ProxmoxTask.js'
+import { AuditLog } from '../../models/AuditLog.js'
+import { TelegramBotState } from '../../models/TelegramBotState.js'
+import { decryptSecret } from '../security/crypto.js'
+import { ProxmoxApiError, ProxmoxClient, type ProxmoxGuestType } from '../proxmox/client.js'
+
+interface TelegramUpdate {
+  update_id: number
+  message?: {
+    text?: string
+    from?: { id: number }
+    chat: { id: number; type: string }
+  }
+}
+
+interface TelegramUser {
+  _id: unknown
+  email: string
+  role: 'admin' | 'user'
+}
+
+interface PendingAction {
+  telegramUserId: number
+  userId: string
+  serverId: string
+  node: string
+  guestType: ProxmoxGuestType
+  vmid: number
+  action: 'start' | 'shutdown' | 'reboot'
+  expiresAt: number
+}
+
+const pendingActions = new Map<string, PendingAction>()
+const lastCommandAt = new Map<number, number>()
+const stateId = 'telegram-polling'
+let polling = false
+
+export function parseTelegramCommand(text: string): { command: string; args: string[] } {
+  const [rawCommand = '', ...args] = text.trim().split(/\s+/)
+  return { command: rawCommand.split('@')[0]?.toLowerCase() ?? '', args }
+}
+
+async function telegramApi<T>(method: string, payload: Record<string, unknown>): Promise<T> {
+  const response = await fetch('https://api.telegram.org/bot' + env.TELEGRAM_BOT_TOKEN + '/' + method, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(30_000),
+    redirect: 'error',
+  })
+  if (!response.ok) throw new Error('Telegram API request failed.')
+  const result = await response.json() as { ok?: boolean; result?: T }
+  if (result.ok !== true || result.result === undefined) throw new Error('Telegram API returned an invalid response.')
+  return result.result
+}
+
+async function sendMessage(chatId: number, text: string): Promise<void> {
+  await telegramApi('sendMessage', {
+    chat_id: chatId,
+    text: text.slice(0, 3900),
+    disable_web_page_preview: true,
+  })
+}
+
+async function resolveUser(telegramUserId: number): Promise<TelegramUser | null> {
+  const email = env.TELEGRAM_USER_MAP[String(telegramUserId)]
+  if (!email) return null
+  return User.findOne({ email: email.toLowerCase() }).select('email role').lean().exec() as Promise<TelegramUser | null>
+}
+
+async function loadClient(serverId: string, userId: string) {
+  if (!isValidObjectId(serverId)) throw new Error('Identifiant serveur invalide.')
+  const connection = await ServerConnection.findOne({ _id: serverId, ownerId: userId })
+    .select('+encryptedTokenSecret +encryptionIv +encryptionAuthTag')
+  if (!connection) throw new Error('Serveur Proxmox introuvable pour ce compte.')
+  const tokenSecret = decryptSecret({
+    ciphertext: connection.encryptedTokenSecret,
+    iv: connection.encryptionIv,
+    authTag: connection.encryptionAuthTag,
+  })
+  const client = new ProxmoxClient({
+    baseUrl: connection.baseUrl,
+    username: connection.username,
+    tokenId: connection.tokenId,
+    tokenSecret,
+  }, fetch, 8_000, env.PROXMOX_ALLOWED_CIDRS)
+  return { connection, client }
+}
+
+function prunePendingActions() {
+  const now = Date.now()
+  for (const [code, action] of pendingActions) if (action.expiresAt <= now) pendingActions.delete(code)
+  if (pendingActions.size > 500) {
+    const oldest = pendingActions.keys().next().value as string | undefined
+    if (oldest) pendingActions.delete(oldest)
+  }
+}
+
+async function listServers(chatId: number, user: TelegramUser) {
+  const servers = await ServerConnection.find({ ownerId: user._id }).select('_id name baseUrl').sort({ createdAt: -1 }).lean()
+  if (!servers.length) { await sendMessage(chatId, 'Aucun serveur Proxmox associé à ce compte.'); return }
+  await sendMessage(chatId, servers.map((server) =>
+    server.name + ' — ' + server.baseUrl + '\nID : ' + String(server._id),
+  ).join('\n\n'))
+}
+
+async function showStatus(chatId: number, user: TelegramUser, serverId: string) {
+  const { client } = await loadClient(serverId, String(user._id))
+  const [version, nodes] = await Promise.all([client.getVersion(), client.getNodes()])
+  const lines = nodes.map((node) =>
+    node.node + ' — ' + node.status + ' — CPU ' + Math.round((node.cpu ?? 0) * 100) + '%',
+  )
+  await sendMessage(chatId, 'Proxmox VE ' + version.version + '\n' + (lines.join('\n') || 'Aucun nœud.'))
+}
+
+async function listGuests(chatId: number, user: TelegramUser, serverId: string) {
+  const { client } = await loadClient(serverId, String(user._id))
+  const nodes = await client.getNodes()
+  const lines: string[] = []
+  for (const node of nodes) {
+    const [qemu, lxc] = await Promise.all([client.getNodeQemu(node.node), client.getNodeLxc(node.node)])
+    lines.push(node.node + ':')
+    for (const guest of qemu) lines.push('VM ' + guest.vmid + ' — ' + (guest.name ?? 'sans nom') + ' — ' + guest.status)
+    for (const guest of lxc) lines.push('CT ' + guest.vmid + ' — ' + (guest.name ?? 'sans nom') + ' — ' + guest.status)
+  }
+  await sendMessage(chatId, lines.join('\n').slice(0, 3900) || 'Aucune VM ou CT trouvé.')
+}
+
+async function listTasks(chatId: number, user: TelegramUser, serverId: string) {
+  if (!isValidObjectId(serverId)) throw new Error('Identifiant serveur invalide.')
+  const connection = await ServerConnection.findOne({ _id: serverId, ownerId: user._id }).select('_id')
+  if (!connection) throw new Error('Serveur Proxmox introuvable pour ce compte.')
+  const tasks = await ProxmoxTask.find({ serverId: connection._id, ownerId: user._id })
+    .sort({ createdAt: -1 }).limit(10).select('node guestType vmid action status exitStatus createdAt').lean()
+  if (!tasks.length) { await sendMessage(chatId, 'Aucune tâche récente.'); return }
+  await sendMessage(chatId, tasks.map((task) =>
+    task.action + ' · ' + task.guestType.toUpperCase() + ' ' + task.vmid + ' · ' + task.status + '\n' +
+    task.node + ' · ' + (task.createdAt ? new Date(task.createdAt).toLocaleString('fr-FR') : 'date inconnue') +
+    (task.exitStatus ? ' · ' + task.exitStatus : ''),
+  ).join('\n\n'))
+}
+
+async function requestGuestAction(
+  chatId: number,
+  telegramUserId: number,
+  user: TelegramUser,
+  action: PendingAction['action'],
+  args: string[],
+) {
+  if (user.role !== 'admin') { await sendMessage(chatId, 'Cette action est réservée aux administrateurs ProxOS.'); return }
+  if (args.length !== 4) {
+    await sendMessage(chatId, 'Syntaxe : /' + (action === 'start' ? 'startvm' : action === 'shutdown' ? 'shutdownvm' : 'rebootvm') + ' SERVER_ID NODE qemu|lxc VMID')
+    return
+  }
+  const [serverId, node, type, rawVmid] = args
+  if (!serverId || !node || (type !== 'qemu' && type !== 'lxc') || !rawVmid || !/^[0-9]{1,10}$/.test(rawVmid)) {
+    await sendMessage(chatId, 'Paramètres de machine invalides.')
+    return
+  }
+  const vmid = Number(rawVmid)
+  if (!Number.isSafeInteger(vmid) || vmid < 100 || !/^[A-Za-z0-9._-]{1,64}$/.test(node)) {
+    await sendMessage(chatId, 'Identifiant de machine ou de nœud invalide.')
+    return
+  }
+  const { client } = await loadClient(serverId, String(user._id))
+  const nodes = await client.getNodes()
+  if (!nodes.some((item) => item.node === node)) { await sendMessage(chatId, 'Nœud Proxmox introuvable.'); return }
+  const guests = type === 'qemu' ? await client.getNodeQemu(node) : await client.getNodeLxc(node)
+  const guest = guests.find((item) => item.vmid === vmid)
+  if (!guest) { await sendMessage(chatId, 'VM/CT introuvable sur ce nœud.'); return }
+  prunePendingActions()
+  const code = randomBytes(3).toString('hex').toUpperCase()
+  pendingActions.set(code, {
+    telegramUserId,
+    userId: String(user._id),
+    serverId,
+    node,
+    guestType: type,
+    vmid,
+    action,
+    expiresAt: Date.now() + 60_000,
+  })
+  await sendMessage(chatId,
+    'Confirmation requise : ' + action + ' ' + type.toUpperCase() + ' ' + vmid + ' sur ' + node +
+    '. Réponds /confirm ' + code + ' dans les 60 secondes, ou /cancel ' + code + '.',
+  )
+}
+
+async function confirmGuestAction(chatId: number, telegramUserId: number, user: TelegramUser, code?: string) {
+  if (!code) { await sendMessage(chatId, 'Syntaxe : /confirm CODE'); return }
+  const pending = pendingActions.get(code.toUpperCase())
+  if (!pending || pending.expiresAt <= Date.now()) {
+    pendingActions.delete(code.toUpperCase())
+    await sendMessage(chatId, 'Confirmation expirée ou inconnue.')
+    return
+  }
+  if (pending.telegramUserId !== telegramUserId || pending.userId !== String(user._id)) {
+    await sendMessage(chatId, 'Cette confirmation ne correspond pas à ton compte Telegram.')
+    return
+  }
+  if (user.role !== 'admin') { pendingActions.delete(code.toUpperCase()); await sendMessage(chatId, 'Rôle administrateur requis.'); return }
+  pendingActions.delete(code.toUpperCase())
+  const { connection, client } = await loadClient(pending.serverId, String(user._id))
+  const taskId = await client.runGuestAction(pending.node, pending.guestType, pending.vmid, pending.action)
+  if (!/^UPID:[A-Za-z0-9._:@-]{1,240}$/.test(taskId)) throw new ProxmoxApiError('Proxmox a renvoyé un identifiant de tâche invalide.')
+  let trackingWarning = false
+  try {
+    await ProxmoxTask.create({
+      ownerId: user._id,
+      serverId: connection._id,
+      node: pending.node,
+      taskId,
+      guestType: pending.guestType,
+      vmid: pending.vmid,
+      action: pending.action,
+      status: 'running',
+    })
+  } catch { trackingWarning = true }
+  let auditWarning = false
+  try {
+    await AuditLog.create({
+      actorId: String(user._id),
+      actorEmail: user.email,
+      action: pending.action === 'start' ? 'proxmox.guest.start' : pending.action === 'shutdown' ? 'proxmox.guest.shutdown' : 'proxmox.guest.reboot',
+      targetType: 'guest',
+      targetId: String(pending.vmid),
+      targetLabel: pending.node + '/' + pending.guestType + '/' + pending.vmid,
+      details: { serverId: String(connection._id), taskId, source: 'telegram' },
+    })
+  } catch { auditWarning = true }
+  await sendMessage(chatId,
+    'Action envoyée à Proxmox. Tâche : ' + taskId +
+    (trackingWarning ? '\nAttention : suivi local non enregistré.' : '') +
+    (auditWarning ? '\nAttention : journal d’audit indisponible.' : ''),
+  )
+}
+
+async function processMessage(update: TelegramUpdate): Promise<void> {
+  const message = update.message
+  const telegramUserId = message?.from?.id
+  if (!message?.text || telegramUserId === undefined || message.chat.type !== 'private' || message.chat.id !== telegramUserId) return
+  const now = Date.now()
+  if (now - (lastCommandAt.get(telegramUserId) ?? 0) < 750) return
+  lastCommandAt.set(telegramUserId, now)
+  const user = await resolveUser(telegramUserId)
+  if (!user) { await sendMessage(message.chat.id, 'Accès refusé : identifiant Telegram non associé à un compte ProxOS.'); return }
+  const { command, args } = parseTelegramCommand(message.text)
+  try {
+    switch (command) {
+      case '/start':
+      case '/help':
+        await sendMessage(message.chat.id,
+          'ProxOS Telegram\n' +
+          '/servers — serveurs associés\n' +
+          '/status SERVER_ID — état du cluster\n' +
+          '/vms SERVER_ID — inventaire VM/CT\n' +
+          '/tasks SERVER_ID — tâches récentes\n' +
+          '/startvm SERVER_ID NODE qemu|lxc VMID — démarrer (admin)\n' +
+          '/shutdownvm SERVER_ID NODE qemu|lxc VMID — arrêt propre (admin)\n' +
+          '/rebootvm SERVER_ID NODE qemu|lxc VMID — redémarrer (admin)\n' +
+          '/confirm CODE — confirmer une action\n/cancel CODE — annuler une action',
+        )
+        break
+      case '/servers': await listServers(message.chat.id, user); break
+      case '/status':
+        if (!args[0]) { await sendMessage(message.chat.id, 'Syntaxe : /status SERVER_ID'); break }
+        await showStatus(message.chat.id, user, args[0])
+        break
+      case '/vms':
+        if (!args[0]) { await sendMessage(message.chat.id, 'Syntaxe : /vms SERVER_ID'); break }
+        await listGuests(message.chat.id, user, args[0])
+        break
+      case '/tasks':
+        if (!args[0]) { await sendMessage(message.chat.id, 'Syntaxe : /tasks SERVER_ID'); break }
+        await listTasks(message.chat.id, user, args[0])
+        break
+      case '/startvm': await requestGuestAction(message.chat.id, telegramUserId, user, 'start', args); break
+      case '/shutdownvm': await requestGuestAction(message.chat.id, telegramUserId, user, 'shutdown', args); break
+      case '/rebootvm': await requestGuestAction(message.chat.id, telegramUserId, user, 'reboot', args); break
+      case '/confirm': await confirmGuestAction(message.chat.id, telegramUserId, user, args[0]); break
+      case '/cancel': {
+        const code = args[0]?.toUpperCase()
+        const pending = code ? pendingActions.get(code) : undefined
+        if (!code || !pending || pending.telegramUserId !== telegramUserId || pending.userId !== String(user._id)) {
+          await sendMessage(message.chat.id, 'Code inconnu ou non associé à ton compte.')
+        } else {
+          pendingActions.delete(code)
+          await sendMessage(message.chat.id, 'Action annulée.')
+        }
+        break
+      }
+      default: await sendMessage(message.chat.id, 'Commande inconnue. Utilise /help.')
+    }
+  } catch (error) {
+    const safeMessage = error instanceof ProxmoxApiError ? error.message : error instanceof Error ? error.message : 'Erreur inattendue.'
+    await sendMessage(message.chat.id, safeMessage.slice(0, 1000))
+  }
+}
+
+async function pollTelegram(): Promise<void> {
+  let offset = (await TelegramBotState.findById(stateId).lean().exec())?.offset ?? 0
+  while (polling) {
+    try {
+      const updates = await telegramApi<TelegramUpdate[]>('getUpdates', {
+        offset,
+        timeout: 20,
+        allowed_updates: ['message'],
+      })
+      for (const update of updates) {
+        try { await processMessage(update) } catch { /* Do not log message contents or credentials. */ }
+        offset = update.update_id + 1
+        await TelegramBotState.updateOne({ _id: stateId }, { $set: { offset } }, { upsert: true })
+      }
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 2_000))
+    }
+  }
+}
+
+export function startTelegramBot(): void {
+  if (!env.TELEGRAM_BOT_TOKEN || polling) return
+  polling = true
+  void pollTelegram().catch(() => { polling = false })
+}
