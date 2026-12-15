@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { env } from '../config/env.js'
 import { User } from '../models/User.js'
 import { requireAuth } from '../middleware/require-auth.js'
+import { asyncHandler } from '../middleware/async-handler.js'
 
 export const authRouter = Router()
 
@@ -21,7 +22,7 @@ const authLimiter = rateLimit({
   message: { error: 'Trop de tentatives. Réessaie dans quelques minutes.' },
 })
 
-authRouter.post('/bootstrap', authLimiter, async (req, res) => {
+authRouter.post('/bootstrap', authLimiter, asyncHandler(async (req, res) => {
   if (!env.BOOTSTRAP_ADMIN_ENABLED) {
     res.status(404).json({ error: 'Initialisation administrateur désactivée.' })
     return
@@ -61,9 +62,9 @@ authRouter.post('/bootstrap', authLimiter, async (req, res) => {
     }
     res.status(500).json({ error: 'Impossible de créer le compte administrateur.' })
   }
-})
+}))
 
-authRouter.post('/login', authLimiter, async (req, res) => {
+authRouter.post('/login', authLimiter, asyncHandler(async (req, res) => {
   const parsed = credentialsSchema.safeParse(req.body)
   if (!parsed.success) {
     res.status(400).json({ error: 'Identifiants invalides.' })
@@ -84,9 +85,9 @@ authRouter.post('/login', authLimiter, async (req, res) => {
   } catch {
     res.status(500).json({ error: 'Connexion impossible.' })
   }
-})
+}))
 
-authRouter.get('/me', requireAuth, async (req, res) => {
+authRouter.get('/me', requireAuth, asyncHandler(async (req, res) => {
   const user = await User.findById(req.session.userId).select('email role').exec()
   if (!user) {
     req.session.destroy(() => undefined)
@@ -94,7 +95,7 @@ authRouter.get('/me', requireAuth, async (req, res) => {
     return
   }
   res.json({ user: { id: String(user._id), email: user.email, role: user.role } })
-})
+}))
 
 authRouter.post('/logout', requireAuth, (req, res) => {
   req.session.destroy((error) => {
