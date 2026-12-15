@@ -1,6 +1,6 @@
 # Deployment
 
-The Compose stack is a hardened single-host starting point, not a complete production platform. It keeps MongoDB private to the Compose network, does not publish the backend port, runs the API as the unprivileged Node user, adds health checks, and binds the frontend to host loopback.
+The Compose stack is a hardened single-host starting point, not a complete production platform. It keeps MongoDB private to the Compose network, does not publish the backend port, runs both the API and frontend as unprivileged users, adds health checks, drops unnecessary frontend capabilities, and binds the frontend to host loopback.
 
 ## Requirements
 
