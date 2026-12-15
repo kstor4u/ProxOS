@@ -11,6 +11,7 @@ import { decryptSecret, encryptSecret } from '../services/security/crypto.js'
 import { ProxmoxApiError, ProxmoxClient, type ProxmoxRrdTimeframe, type ProxmoxGuestType } from '../services/proxmox/client.js'
 import { ProxmoxTargetError, validateProxmoxBaseUrl } from '../services/proxmox/target.js'
 import { recordAuditEvent } from '../services/audit/record.js'
+import { collectNodeOverview, mapWithConcurrency, summarizeOverviewServer } from '../services/proxmox/overview.js'
 import type { AuditAction } from '../models/AuditLog.js'
 
 export const proxmoxRouter = Router()
@@ -51,6 +52,54 @@ proxmoxRouter.get('/servers', asyncHandler(async (req, res) => {
   const connections = await ServerConnection.find({ ownerId: req.session.userId })
     .sort({ createdAt: -1 }).lean()
   res.json({ servers: connections.map(publicConnection) })
+}))
+
+proxmoxRouter.get('/overview', asyncHandler(async (req, res) => {
+  const connections = await ServerConnection.find({ ownerId: req.session.userId })
+    .sort({ createdAt: -1 })
+    .select('+encryptedTokenSecret +encryptionIv +encryptionAuthTag')
+
+  const servers = await mapWithConcurrency(connections, 3, async (connection) => {
+    try {
+      const tokenSecret = decryptSecret({
+        ciphertext: connection.encryptedTokenSecret,
+        iv: connection.encryptionIv,
+        authTag: connection.encryptionAuthTag,
+      })
+      const client = new ProxmoxClient({
+        baseUrl: connection.baseUrl,
+        username: connection.username,
+        tokenId: connection.tokenId,
+        tokenSecret,
+      }, fetch, 8_000, env.PROXMOX_ALLOWED_CIDRS)
+      const proxmoxNodes = await client.getNodes()
+      if (!Array.isArray(proxmoxNodes)) throw new ProxmoxApiError('Réponse Proxmox invalide.')
+      const nodes = await collectNodeOverview(client, proxmoxNodes, 4)
+      connection.lastCheckedAt = new Date()
+      connection.lastStatus = 'online'
+      await connection.save()
+      return summarizeOverviewServer({
+        id: String(connection._id),
+        name: connection.name,
+        baseUrl: connection.baseUrl,
+        nodes,
+      })
+    } catch (error) {
+      connection.lastCheckedAt = new Date()
+      connection.lastStatus = 'offline'
+      await connection.save()
+      return summarizeOverviewServer({
+        id: String(connection._id),
+        name: connection.name,
+        baseUrl: connection.baseUrl,
+        nodes: [],
+        error: error instanceof ProxmoxApiError ? error.message : 'Impossible de récupérer les ressources Proxmox.',
+      })
+    }
+  })
+
+  res.setHeader('Cache-Control', 'no-store')
+  res.json({ servers, fetchedAt: new Date().toISOString() })
 }))
 
 proxmoxRouter.post('/servers', requireAdmin, asyncHandler(async (req, res) => {

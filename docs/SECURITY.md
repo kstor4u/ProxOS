@@ -35,7 +35,7 @@ The route review covers all registered routers:
 | `/api/users/*` | Administrator for every endpoint |
 | `/api/audit/*` | Administrator for every endpoint |
 | `/api/proxmox/*` | Authenticated session for reads; every server/guest mutation and connection-test endpoint additionally requires administrator |
-| Proxmox server, task, guest configuration and metrics reads | Scoped to the authenticated user's owned server/task records |
+| Proxmox server, task, guest configuration, metrics and overview reads | Scoped to the authenticated user's owned server/task records; the aggregate overview returns only summary metrics and limits per-request upstream concurrency |
 
 The Proxmox router applies authentication at router level. Server creation/deletion, guest start/shutdown/reboot, VM/CT provisioning, snapshot/backup mutations, and both connection-test routes add the administrator middleware. User and audit routers apply administrator authorization to the whole router. Ownership filters are applied to server and task lookups, including task status and log retrieval.
 

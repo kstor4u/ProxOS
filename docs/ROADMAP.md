@@ -25,7 +25,7 @@
 
 ## Later
 
-- [ ] Multi-server overview and resource aggregation
+- [x] Multi-server resource overview with owner-scoped access and partial-failure handling
 - [ ] Notifications and configurable alerts
 - [x] Proxmox VM/CT creation from validated storage/templates, optional QEMU ISO boot, cluster-wide ID checks, task tracking and audit
 - [x] Proxmox VM/CT backup inventory, creation and restore to a new VM/CT ID

@@ -14,6 +14,8 @@ The browser must never receive Proxmox API credentials and must never call a Pro
 - `workers`: bounded background jobs for long-running operations.
 - `telegram`: optional long-polling bot adapter with ProxOS account mapping and role-checked commands.
 
+The authenticated `GET /api/proxmox/overview` endpoint aggregates read-only node, VM, container, CPU and memory summaries for the current user's registered servers. It limits per-request concurrency and returns partial results when a node is unavailable; it never includes Proxmox credentials or guest configuration.
+
 ## Data
 
 MongoDB stores application users, server connection metadata, encrypted credentials, preferences, task history and audit events. High-frequency metrics should not be persisted indefinitely at raw sampling frequency.
