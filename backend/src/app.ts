@@ -14,10 +14,19 @@ app.set('trust proxy', env.NODE_ENV === 'production' ? 1 : false)
 app.use(helmet())
 app.use(cors({ origin: env.FRONTEND_ORIGIN, credentials: true }))
 app.use(express.json({ limit: '1mb' }))
+
+// Keep MongoDB's TTL cleanup aligned with the rolling browser-cookie lifetime.
+export const sessionStore = MongoStore.create({
+  mongoUrl: env.MONGODB_URI,
+  collectionName: 'sessions',
+  ttl: Math.ceil(env.SESSION_MAX_AGE_MS / 1000),
+  autoRemove: 'native',
+})
+
 export const sessionMiddleware = session({
   name: 'proxos.sid',
   secret: env.SESSION_SECRET,
-  store: MongoStore.create({ mongoUrl: env.MONGODB_URI, collectionName: 'sessions' }),
+  store: sessionStore,
   resave: false,
   saveUninitialized: false,
   rolling: true,
