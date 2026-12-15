@@ -1,3 +1,5 @@
+import { ProxmoxTargetError, validateProxmoxBaseUrl } from './target.js'
+
 export interface ProxmoxCredentials {
   baseUrl: string
   username: string
@@ -29,27 +31,6 @@ export class ProxmoxApiError extends Error {
   }
 }
 
-function normalizeBaseUrl(value: string): string {
-  let url: URL
-  try {
-    url = new URL(value)
-  } catch {
-    throw new ProxmoxApiError('URL Proxmox invalide.')
-  }
-
-  if (url.protocol !== 'https:') {
-    throw new ProxmoxApiError('La connexion Proxmox exige HTTPS.')
-  }
-  if (url.username || url.password || url.search || url.hash) {
-    throw new ProxmoxApiError('La base URL ne doit contenir ni identifiants, ni paramètres, ni fragment.')
-  }
-  if (url.pathname !== '/' && url.pathname !== '') {
-    throw new ProxmoxApiError('La base URL doit désigner la racine du serveur Proxmox.')
-  }
-
-  return url.origin
-}
-
 export class ProxmoxClient {
   private readonly baseUrl: string
   private readonly authorization: string
@@ -58,11 +39,17 @@ export class ProxmoxClient {
     credentials: ProxmoxCredentials,
     private readonly request: FetchLike = fetch,
     private readonly timeoutMs = 8_000,
+    allowedCidrs: string[] = [],
   ) {
-    this.baseUrl = normalizeBaseUrl(credentials.baseUrl)
+    try {
+      this.baseUrl = validateProxmoxBaseUrl(credentials.baseUrl, allowedCidrs)
+    } catch (error) {
+      if (error instanceof ProxmoxTargetError) throw new ProxmoxApiError(error.message)
+      throw error
+    }
 
     const safeParts = [credentials.username, credentials.tokenId, credentials.tokenSecret]
-    if (safeParts.some((part) => !part || /[\r\n;]/.test(part))) {
+    if (safeParts.some((part) => !part || /[\\r\\n;]/.test(part))) {
       throw new ProxmoxApiError('Les identifiants API Proxmox sont invalides.')
     }
 
