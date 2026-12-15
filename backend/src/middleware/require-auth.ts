@@ -13,10 +13,11 @@ export const requireAuth = asyncHandler(async (
     return
   }
 
-  // A deleted account must not retain access through an old, still-valid cookie.
-  const exists = await User.exists({ _id: userId })
-  if (!exists) {
+  // A deleted account or a changed session version invalidates the old cookie.
+  const user = await User.findById(userId).select('sessionVersion').exec()
+  if (!user || (req.session.sessionVersion ?? 0) !== user.sessionVersion) {
     req.session.destroy(() => undefined)
+    res.clearCookie('proxos.sid', { httpOnly: true, sameSite: 'strict', path: '/' })
     res.status(401).json({ error: 'Session invalide.' })
     return
   }
