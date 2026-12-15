@@ -49,7 +49,7 @@ export class ProxmoxClient {
     }
 
     const safeParts = [credentials.username, credentials.tokenId, credentials.tokenSecret]
-    if (safeParts.some((part) => !part || /[\\r\\n;]/.test(part))) {
+    if (safeParts.some((part) => !part || /[\r\n;]/.test(part))) {
       throw new ProxmoxApiError('Les identifiants API Proxmox sont invalides.')
     }
 
