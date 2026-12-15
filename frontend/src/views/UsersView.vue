@@ -1,0 +1,145 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { useAuthStore, type AuthUser } from '../stores/auth'
+import { api, apiError } from '../services/api'
+
+interface ManagedUser extends AuthUser { createdAt?: string }
+
+const auth = useAuthStore()
+const router = useRouter()
+const users = ref<ManagedUser[]>([])
+const email = ref('')
+const password = ref('')
+const role = ref<'admin' | 'user'>('user')
+const loading = ref(false)
+const saving = ref(false)
+const error = ref('')
+const success = ref('')
+
+async function loadUsers() {
+  const { data } = await api.get<{ users: ManagedUser[] }>('/users')
+  users.value = data.users
+}
+
+async function createUser() {
+  error.value = ''; success.value = ''; saving.value = true
+  try {
+    await api.post('/users', { email: email.value, password: password.value, role: role.value })
+    email.value = ''; password.value = ''; role.value = 'user'
+    success.value = 'Compte utilisateur créé.'
+    await loadUsers()
+  } catch (cause) {
+    error.value = apiError(cause, 'Impossible de créer cet utilisateur.')
+  } finally { saving.value = false }
+}
+
+async function changeRole(user: ManagedUser, nextRole: 'admin' | 'user') {
+  if (user.role === nextRole) return
+  error.value = ''; success.value = ''
+  try {
+    const { data } = await api.patch<{ user: ManagedUser }>(`/users/${user.id}/role`, { role: nextRole })
+    users.value = users.value.map(item => item.id === user.id ? data.user : item)
+    success.value = 'Rôle mis à jour.'
+  } catch (cause) {
+    error.value = apiError(cause, 'Impossible de modifier ce rôle.')
+    await loadUsers()
+  }
+}
+
+async function deleteUser(user: ManagedUser) {
+  if (!window.confirm(`Supprimer le compte ${user.email} ?`)) return
+  error.value = ''; success.value = ''
+  try {
+    await api.delete(`/users/${user.id}`)
+    users.value = users.value.filter(item => item.id !== user.id)
+    success.value = 'Compte supprimé.'
+  } catch (cause) {
+    error.value = apiError(cause, 'Impossible de supprimer cet utilisateur.')
+  }
+}
+
+async function logout() {
+  try { await auth.logout() } finally { await router.replace('/login') }
+}
+
+onMounted(async () => {
+  loading.value = true
+  try { await loadUsers() }
+  catch (cause) { error.value = apiError(cause, 'Impossible de charger les utilisateurs.') }
+  finally { loading.value = false }
+})
+</script>
+
+<template>
+  <main class="dashboard">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">PROXOS / ADMINISTRATION</p>
+        <h1>Utilisateurs</h1>
+        <p class="muted">Gère les comptes et les droits d’accès à ProxOS.</p>
+      </div>
+      <div class="topbar-actions">
+        <button class="text-button" type="button" @click="router.push('/')">Retour au tableau de bord</button>
+        <button class="text-button" type="button" @click="logout">Déconnexion</button>
+      </div>
+    </header>
+
+    <p v-if="error" class="notice error-notice" role="alert">{{ error }}</p>
+    <p v-if="success" class="notice success-notice" role="status">{{ success }}</p>
+
+    <section class="panel">
+      <p class="eyebrow">NOUVEAU COMPTE</p>
+      <h2>Ajouter un utilisateur</h2>
+      <form class="user-create-form" @submit.prevent="createUser">
+        <label>Email
+          <input v-model.trim="email" type="email" required maxlength="254" autocomplete="off" placeholder="utilisateur@exemple.fr">
+        </label>
+        <label>Mot de passe provisoire
+          <input v-model="password" type="password" required minlength="12" maxlength="128" autocomplete="new-password" placeholder="12 caractères minimum">
+        </label>
+        <label>Rôle
+          <select v-model="role">
+            <option value="user">Utilisateur</option>
+            <option value="admin">Administrateur</option>
+          </select>
+        </label>
+        <button class="primary-button" type="submit" :disabled="saving">{{ saving ? 'Création…' : 'Créer le compte' }}</button>
+      </form>
+      <p class="hint">Le mot de passe est haché côté serveur. Communique-le à l’utilisateur par un canal sécurisé.</p>
+    </section>
+
+    <section class="panel">
+      <div class="section-heading">
+        <div><p class="eyebrow">ACCÈS À L’APPLICATION</p><h2>Comptes existants</h2></div>
+        <span class="muted">{{ users.length }} compte(s)</span>
+      </div>
+      <p v-if="loading" class="muted" role="status">Chargement…</p>
+      <div v-else-if="users.length" class="managed-user-list">
+        <article v-for="user in users" :key="user.id" class="managed-user-row">
+          <div class="managed-user-info">
+            <strong>{{ user.email }}</strong>
+            <small>{{ user.id === auth.user?.id ? 'Ton compte' : 'Compte ProxOS' }}</small>
+          </div>
+          <select
+            :value="user.role"
+            :aria-label="`Rôle de ${user.email}`"
+            @change="changeRole(user, ($event.target as HTMLSelectElement).value as 'admin' | 'user')"
+          >
+            <option value="user">Utilisateur</option>
+            <option value="admin">Administrateur</option>
+          </select>
+          <button
+            v-if="user.id !== auth.user?.id"
+            class="danger-button"
+            type="button"
+            @click="deleteUser(user)"
+          >Supprimer</button>
+          <span v-else class="current-user-label">Connecté</span>
+        </article>
+      </div>
+      <p v-else class="muted">Aucun utilisateur trouvé.</p>
+    </section>
+    <p class="footer-note">ProxOS · Les rôles sont vérifiés côté serveur à chaque opération privilégiée.</p>
+  </main>
+</template>
