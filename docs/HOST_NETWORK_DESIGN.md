@@ -16,7 +16,7 @@ The backend receives access to that socket through a read-only bind mount of a d
 
 The agent runs under a dedicated unprivileged system account with no Linux capabilities. A narrow system D-Bus/Polkit policy grants only the NetworkManager operations the agent needs; the exact action set is a design-time validation item for supported NetworkManager versions. The service uses systemd sandboxing and resource limits. A compromised backend can still request the operations in the agent's fixed API, so those operations must remain narrow, admin-only, rate-limited, independently validated, and audited. This is a reduced, explicit capability boundary, not a claim that the backend is harmless if compromised.
 
-The agent accepts only typed actions such as reading device state, scanning Wi-Fi, activating a validated Wi-Fi profile, or managing an explicitly configured WireGuard tunnel. It validates again even though the API validates. It never accepts a command, executable, path, D-Bus method, arbitrary profile blob, URL to fetch, or arbitrary route. Implementation should use a maintained Node.js D-Bus client selected after a small compatibility spike; do not construct shell commands. If a library cannot safely cover the needed NetworkManager operations, stop and revisit the agent implementation rather than falling back to arbitrary shell execution.
+The agent accepts only typed actions such as reading device state, scanning Wi-Fi, activating a validated Wi-Fi profile, or managing an explicitly configured WireGuard tunnel. It validates again even though the API validates. It never accepts a command, executable, path, D-Bus method, arbitrary profile blob, URL to fetch, or arbitrary route. The initial read-only agent pins upstream [`dbus-native` 0.16.3](https://github.com/sidorares/dbus-native): its current package ships checked TypeScript declarations, uses a pure JavaScript implementation, and requires Node 22.12 or newer. The Homebridge fork explicitly says it is retired and directs users back to upstream. This selection only establishes the typed D-Bus transport; supported NetworkManager versions and D-Bus property compatibility still require integration validation. No shell commands are constructed. If the library cannot safely cover a later operation, stop and revisit the agent rather than falling back to arbitrary shell execution.
 
 ## Access, data and secrets
 
@@ -49,6 +49,21 @@ Each stage is a separate reviewable PR. Do not combine Wi-Fi, portal browser, an
 5. **WireGuard.** Add a constrained profile model, host-side key handling, explicit routing policy, status and start/stop actions. Keep full-tunnel routing and kill-switch behavior outside the first iteration; later policy changes require their own explicit design and rollback review.
 6. **OpenVPN (optional).** Reassess demand, host prerequisites, profile/parser risk and maintenance burden after WireGuard. It is not a prerequisite for the first release.
 
+## Stage 1 acceptance criteria
+
+The first read-only tranche is acceptable only when all of the following are true:
+
+- The agent starts as `proxos-net-agent`, has an empty Linux capability set, and is restricted to `AF_UNIX`; it does not run as root or execute shell commands.
+- The agent exposes only `GET /v1/status` over the Unix socket. It rejects request bodies and other methods/paths, bounds headers, connections, D-Bus message size, returned devices and returned addresses, and never listens on TCP.
+- Its D-Bus call surface is limited to object introspection, `GetDevices` and `org.freedesktop.DBus.Properties.Get` reads for `Version`, `State`, `Connectivity`, `Interface`, `DeviceType`, `Ip4Config`, `Ip6Config` and `AddressData`. Tests use a fake bus and assert that SSIDs, hardware secrets and unrelated properties are never queried or returned.
+- Unsupported OS, a missing service, a timeout or malformed D-Bus data produce a generic unavailable/partial response without raw D-Bus errors. The response schema rejects extra fields and non-IP address strings.
+- The backend endpoint is protected by the persisted `requireAdmin` check, strictly validates the agent response, limits response bytes and fails closed if the socket is absent. Existing middleware tests continue to prove unauthenticated and non-admin requests are rejected.
+- Compose leaves the feature disabled by default. The opt-in overlay grants only the backend a read-only mount of the dedicated runtime directory and the agent's supplemental group; it does not expose the system D-Bus socket or Docker socket.
+- CI runs agent tests against a fake D-Bus bus, backend contract tests, all builds, and validates both Compose configurations. No CI or development test connects to the host system bus or changes host networking.
+- Stage 1 stores no profiles, credentials or transaction state and performs no network writes; therefore there is no state to recover after reboot. Start/confirmation/rollback code remains a separate future tranche with its own VM tests and review.
+
+Passing CI proves the simulated protocol and container configuration, not compatibility with every real Linux distribution. Before enabling the optional overlay on a production host, a human operator must validate the exact NetworkManager version, D-Bus permissions, socket group/mode, read-only bind-mount connectivity and recovery access on a disposable Linux VM or isolated host.
+
 ## Verification gates
 
 - Unit tests use a fake NetworkManager/D-Bus client and verify allowlists, malformed responses, credential redaction, admin access, audit behavior, request bounds and rate limits.
@@ -57,11 +72,11 @@ Each stage is a separate reviewable PR. Do not combine Wi-Fi, portal browser, an
 - Deployment tests verify that only the intended socket is reachable from the backend, the mount is not writable, frontend/MongoDB cannot reach it, and current container hardening remains in force.
 - Before enabling write operations, review the exact D-Bus/Polkit permissions, supported NetworkManager versions, secret storage, threat model, local recovery instructions and VM test results.
 
-## Open decisions before implementation
+## Human decisions before enabling host management
 
-- Confirm the supported Linux distributions and NetworkManager versions; systemd and NetworkManager should be declared initial prerequisites.
-- Validate the maintained TypeScript D-Bus client against supported NetworkManager versions and its system-bus security behavior.
-- Prove the Unix-socket mount and group permissions in Compose without broadening the backend's filesystem or capabilities.
-- Choose the transaction watchdog/recovery mechanism and prove it survives agent restart and host reboot before the first write operation.
+- Confirm the supported Linux distributions and NetworkManager versions; systemd and NetworkManager are the initial prerequisites.
+- Confirm the tested Node.js and NetworkManager version support matrix for the pinned TypeScript D-Bus client and its system-bus security behavior.
+- On a disposable Linux VM, prove the Unix-socket mount is read-only and reachable by only the backend's supplemental group without broadening its filesystem or capabilities.
+- Choose the transaction watchdog/recovery mechanism and prove it survives agent restart and host reboot before any write operation is designed.
 - Decide whether captive portal interaction can meet isolation requirements. Detection-only is the safe fallback.
-- Define the least-privilege NetworkManager D-Bus/Polkit action set and which administrators can operate this single host.
+- Define the least-privilege NetworkManager D-Bus/Polkit action set and which administrators may operate this single host before any write operation is considered.

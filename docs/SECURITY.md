@@ -18,6 +18,7 @@ This project manages virtualization infrastructure. The MVP includes the control
 - [x] Audit events for successful logins/logouts, user administration, and Proxmox server operations
 - [x] Explicit confirmation for destructive or disruptive guest actions in the frontend
 - [x] VM/CT provisioning is administrator-only, validates node/storage/template selections, creates guests stopped, and records task/audit events
+- [x] Host network diagnostics are administrator-only and read-only; the optional agent has no capabilities and uses a read-only socket mount
 - [ ] Backups and tested recovery procedure
 - [ ] Production container and network hardening
 
@@ -34,6 +35,7 @@ The route review covers all registered routers:
 | `GET /api/auth/me`, `POST /api/auth/logout` | Authenticated session |
 | `/api/users/*` | Administrator for every endpoint |
 | `/api/audit/*` | Administrator for every endpoint |
+| `GET /api/host-network/status` | Administrator; reads only the optional local host agent and returns a bounded status response |
 | `/api/proxmox/*` | Authenticated session for reads; every server/guest mutation and connection-test endpoint additionally requires administrator |
 | Proxmox server, task, guest configuration and metrics reads | Scoped to the authenticated user's owned server/task records |
 

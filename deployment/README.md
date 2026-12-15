@@ -33,6 +33,39 @@ The Compose stack is a hardened single-host starting point, not a complete produ
 
 The UI is available to a reverse proxy on `127.0.0.1:8080`. Configure that proxy to serve the exact origin configured in `FRONTEND_ORIGIN`, forward WebSocket upgrades for `/socket.io/`, and redirect HTTP to HTTPS. Do not expose the application over plain HTTP to an untrusted network. The backend is reachable only from the Compose network.
 
+## Optional host network diagnostics (read-only)
+
+The host network agent is optional and disabled by default. This first tranche supports only Linux hosts with systemd and NetworkManager. It reads interface state, NetworkManager connectivity and assigned IP addresses; it cannot scan Wi-Fi, edit profiles, change routes, start VPNs or authenticate captive portals. The UI shows the result only to administrators. On unsupported platforms or if NetworkManager/the agent is unavailable, the endpoint reports a bounded unavailable status.
+
+The agent runs outside Docker as the dedicated unprivileged `proxos-net-agent` service account, using the system D-Bus socket to read NetworkManager status and device properties. It has no Linux capabilities, no shell command interface, and no write access to network configuration. Install Node.js 22.12 or newer on the host. Build the package and install its runtime files:
+
+```bash
+cd host-agent
+npm ci
+npm test
+npm run build
+sudo install -d -o root -g root -m 0755 /opt/proxos/host-agent
+sudo cp -R dist package.json package-lock.json /opt/proxos/host-agent/
+sudo chown -R root:root /opt/proxos/host-agent
+sudo npm ci --omit=dev --prefix /opt/proxos/host-agent
+sudo groupadd --system proxos-net-agent
+sudo useradd --system --gid proxos-net-agent --home-dir /nonexistent --shell /usr/sbin/nologin proxos-net-agent
+sudo cp systemd/proxos-host-agent.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now proxos-host-agent.service
+```
+
+The service creates `/run/proxos-network-agent` and its socket with restrictive owner/group permissions. Keep that group dedicated to the ProxOS backend. Then obtain the numeric group ID and start Compose with the optional overlay:
+
+```bash
+export PROXOS_NETWORK_AGENT_GID="$(getent group proxos-net-agent | cut -d: -f3)"
+docker compose -f deployment/docker-compose.yml -f deployment/docker-compose.host-network.yml up -d --build
+```
+
+The overlay grants only the backend a read-only mount of the dedicated runtime directory and the socket group's supplemental GID. It does not mount the D-Bus socket into Docker. Restart the backend after installing/enabling the host service. If the socket is missing, backend health and normal ProxOS functions remain independent; this diagnostic returns unavailable. Do not grant the service or backend elevated capabilities to make diagnostics work.
+
+This is a read-only first step, not approval for network changes. Wi-Fi scanning/configuration, captive-portal interaction, VPNs and rollback transactions remain separate future work and require their own reviews and tests in a disposable Linux VM.
+
 ## Backups and recovery
 
 Back up MongoDB and the encryption key together. Without the matching `PROXOS_ENCRYPTION_KEY`, encrypted Proxmox credentials cannot be recovered.
