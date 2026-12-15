@@ -20,7 +20,8 @@ export type ProxmoxGuestType = 'qemu' | 'lxc'
 export interface ProxmoxRrdSample { time: number; cpu?: number; memused?: number; memtotal?: number; netin?: number; netout?: number }
 export interface ProxmoxGuest { vmid: number; name?: string; status: string; cpu?: number; maxcpu?: number; mem?: number; maxmem?: number; disk?: number; maxdisk?: number; uptime?: number }
 export interface ProxmoxTaskStatus { status: 'running' | 'stopped'; exitstatus?: string; type?: string; user?: string; starttime?: number; endtime?: number }
-export interface ProxmoxTaskLogEntry { n: number; t: string }\nexport interface ProxmoxSnapshot { name: string; snaptime?: number; description?: string; vmstate?: boolean; parent?: string }
+export interface ProxmoxTaskLogEntry { n: number; t: string }
+export interface ProxmoxSnapshot { name: string; snaptime?: number; description?: string; vmstate?: boolean; parent?: string }
 
 export interface ProxmoxNode {
   node: string
@@ -58,7 +59,8 @@ export class ProxmoxClient {
     }
 
     const safeParts = [credentials.username, credentials.tokenId, credentials.tokenSecret]
-    if (safeParts.some((part) => !part || /[\r\n;]/.test(part))) {
+    if (safeParts.some((part) => !part || /[\r
+;]/.test(part))) {
       throw new ProxmoxApiError('Les identifiants API Proxmox sont invalides.')
     }
 
@@ -159,7 +161,8 @@ export class ProxmoxClient {
   createGuestSnapshot(node: string, guestType: ProxmoxGuestType, vmid: number, name: string, description?: string): Promise<string> {
     this.validateGuestTarget(node, guestType, vmid)
     this.validateSnapshotName(name)
-    if (description !== undefined && (description.length > 255 || /[\r\n]/.test(description))) {
+    if (description !== undefined && (description.length > 255 || /[\r
+]/.test(description))) {
       throw new ProxmoxApiError('Description de snapshot invalide.')
     }
     const form = new URLSearchParams({ snapname: name })

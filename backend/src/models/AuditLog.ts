@@ -11,7 +11,10 @@ export type AuditAction =
   | 'proxmox.server.test'
   | 'proxmox.guest.start'
   | 'proxmox.guest.shutdown'
-  | 'proxmox.guest.reboot'\n  | 'proxmox.snapshot.create'\n  | 'proxmox.snapshot.delete'\n  | 'proxmox.snapshot.rollback'
+  | 'proxmox.guest.reboot'
+  | 'proxmox.snapshot.create'
+  | 'proxmox.snapshot.delete'
+  | 'proxmox.snapshot.rollback'
 
 interface AuditLogRecord {
   actorId?: string
@@ -35,7 +38,8 @@ const auditLogSchema = new Schema<AuditLogRecord>({
       'auth.login', 'auth.logout',
       'user.create', 'user.role.update', 'user.delete',
       'proxmox.server.create', 'proxmox.server.delete', 'proxmox.server.test',
-      'proxmox.guest.start', 'proxmox.guest.shutdown', 'proxmox.guest.reboot',\n      'proxmox.snapshot.create', 'proxmox.snapshot.delete', 'proxmox.snapshot.rollback',
+      'proxmox.guest.start', 'proxmox.guest.shutdown', 'proxmox.guest.reboot',
+      'proxmox.snapshot.create', 'proxmox.snapshot.delete', 'proxmox.snapshot.rollback',
     ],
     required: true,
     index: true,
