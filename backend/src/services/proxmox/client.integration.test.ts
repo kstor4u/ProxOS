@@ -146,6 +146,77 @@ describe('ProxmoxClient integration with a simulated API server', () => {
     )).toBe(true)
   })
 
+  it('lists, creates and restores backups through validated Proxmox API endpoints', async () => {
+    const received: Array<{ method: string; url: string; authorization?: string; contentType?: string; body?: string }> = []
+    const archive = 'local:backup/vzdump-qemu-100-2026_12_15-19_30_00.vma.zst'
+    server = createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on('data', (chunk: Buffer) => chunks.push(chunk))
+      req.on('end', () => {
+        received.push({
+          method: req.method ?? 'GET',
+          url: req.url ?? '/',
+          authorization: req.headers.authorization,
+          contentType: req.headers['content-type'],
+          body: Buffer.concat(chunks).toString('utf8'),
+        })
+        res.setHeader('content-type', 'application/json')
+        if (req.url === '/api2/json/nodes/pve-test/storage/local/content?content=backup&vmid=100' && req.method === 'GET') {
+          res.end(JSON.stringify({ data: [{ volid: archive, format: 'vma.zst', size: 1024, vmid: 100 }] }))
+        } else if (req.url === '/api2/json/nodes/pve-test/vzdump' && req.method === 'POST') {
+          res.end(JSON.stringify({ data: 'UPID:pve-test:00001234:00000001:00000005:vzdump:100:root@pam:' }))
+        } else if (req.url === '/api2/json/nodes/pve-test/qemu' && req.method === 'POST') {
+          res.end(JSON.stringify({ data: 'UPID:pve-test:00001234:00000001:00000006:qmrestore:200:root@pam:' }))
+        } else {
+          res.statusCode = 404
+          res.end(JSON.stringify({ errors: 'not found' }))
+        }
+      })
+    })
+    await new Promise<void>((resolve, reject) => {
+      server?.once('error', reject)
+      server?.listen(0, '127.0.0.1', resolve)
+    })
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('Simulated API server did not bind a TCP port')
+    const request: typeof fetch = (input, init) => {
+      const target = new URL(String(input))
+      return fetch(`http://127.0.0.1:${address.port}${target.pathname}${target.search}`, init)
+    }
+    const client = new ProxmoxClient(credentials, request, 2_000, allowedCidrs)
+
+    await expect(client.getGuestBackups('pve-test', 'qemu', 100, 'local')).resolves.toMatchObject([{ volid: archive, vmid: 100 }])
+    await expect(client.createGuestBackup('pve-test', 'qemu', 100, 'local')).resolves.toContain('UPID:')
+    await expect(client.restoreGuestBackup('pve-test', 'qemu', archive, 200)).resolves.toContain('UPID:')
+
+    expect(received.map(({ method, url }) => [method, url])).toEqual([
+      ['GET', '/api2/json/nodes/pve-test/storage/local/content?content=backup&vmid=100'],
+      ['POST', '/api2/json/nodes/pve-test/vzdump'],
+      ['POST', '/api2/json/nodes/pve-test/qemu'],
+    ])
+    expect(received[1]).toMatchObject({
+      contentType: 'application/x-www-form-urlencoded',
+      body: 'vmid=100&mode=snapshot&storage=local&compress=zstd',
+    })
+    expect(received[2]).toMatchObject({
+      contentType: 'application/x-www-form-urlencoded',
+      body: 'vmid=200&archive=local%3Abackup%2Fvzdump-qemu-100-2026_12_15-19_30_00.vma.zst&unique=1',
+    })
+    expect(received.every((request) =>
+      request.authorization === 'PVEAPIToken=proxos@pve!integration-test=test-only-secret',
+    )).toBe(true)
+  })
+
+  it('rejects unsafe backup storage names and restore archives before network access', () => {
+    const request = vi.fn<typeof fetch>()
+    const client = new ProxmoxClient(credentials, request, 2_000, allowedCidrs)
+    expect(() => client.getGuestBackups('pve-test', 'qemu', 100, '../local')).toThrow('stockage')
+    expect(() => client.restoreGuestBackup('pve-test', 'qemu', 'local:backup/../../etc/passwd', 200)).toThrow('Archive')
+    expect(() => client.restoreGuestBackup('pve-test', 'qemu', 'local:backup/vzdump-lxc-100-2026_12_15-19_30_00.tar.zst', 200)).toThrow('Archive')
+    expect(() => client.restoreGuestBackup('pve-test', 'qemu', 'local:backup/vzdump-qemu-100-2026_12_15-19_30_00.vma.zst', 100)).toThrow('Archive')
+    expect(request).not.toHaveBeenCalled()
+  })
+
   it('maps simulated permission failures to a safe Proxmox API error', async () => {
     server = createServer((_req, res) => {
       res.statusCode = 403

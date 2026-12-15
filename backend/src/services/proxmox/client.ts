@@ -21,7 +21,7 @@ export interface ProxmoxRrdSample { time: number; cpu?: number; memused?: number
 export interface ProxmoxGuest { vmid: number; name?: string; status: string; cpu?: number; maxcpu?: number; mem?: number; maxmem?: number; disk?: number; maxdisk?: number; uptime?: number }
 export interface ProxmoxTaskStatus { status: 'running' | 'stopped'; exitstatus?: string; type?: string; user?: string; starttime?: number; endtime?: number }
 export interface ProxmoxTaskLogEntry { n: number; t: string }
-export interface ProxmoxSnapshot { name: string; snaptime?: number; description?: string; vmstate?: boolean; parent?: string }
+export interface ProxmoxSnapshot { name: string; snaptime?: number; description?: string; vmstate?: boolean; parent?: string }\nexport interface ProxmoxBackup { volid: string; format?: string; size?: number; ctime?: number; vmid?: number; notes?: string }
 
 export interface ProxmoxNode {
   node: string
@@ -204,6 +204,38 @@ export class ProxmoxClient {
     catch { throw new ProxmoxApiError('Réponse JSON Proxmox invalide.') }
     if (typeof payload.data !== 'string') throw new ProxmoxApiError('La réponse Proxmox ne contient pas de données.')
     return payload.data
+  }
+
+  private validateStorageName(storage: string): void {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(storage)) {
+      throw new ProxmoxApiError('Identifiant de stockage Proxmox invalide.')
+    }
+  }
+
+  getGuestBackups(node: string, guestType: ProxmoxGuestType, vmid: number, storage: string): Promise<ProxmoxBackup[]> {
+    this.validateGuestTarget(node, guestType, vmid)
+    this.validateStorageName(storage)
+    const query = new URLSearchParams({ content: 'backup', vmid: String(vmid) })
+    return this.get<ProxmoxBackup[]>('/nodes/' + encodeURIComponent(node) + '/storage/' + encodeURIComponent(storage) + '/content?' + query.toString())
+  }
+
+  createGuestBackup(node: string, guestType: ProxmoxGuestType, vmid: number, storage: string): Promise<string> {
+    this.validateGuestTarget(node, guestType, vmid)
+    this.validateStorageName(storage)
+    const form = new URLSearchParams({ vmid: String(vmid), mode: 'snapshot', storage, compress: 'zstd' })
+    return this.post<string>('/nodes/' + encodeURIComponent(node) + '/vzdump', form)
+  }
+
+  restoreGuestBackup(node: string, guestType: ProxmoxGuestType, archive: string, targetVmid: number): Promise<string> {
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(node) || !['qemu', 'lxc'].includes(guestType) || !Number.isSafeInteger(targetVmid) || targetVmid < 100) {
+      throw new ProxmoxApiError('Paramètres de restauration Proxmox invalides.')
+    }
+    const match = /^([A-Za-z0-9][A-Za-z0-9._-]{0,63}):backup\/vzdump-(qemu|lxc)-([0-9]{1,10})-[0-9_:-]{8,32}\.(?:vma|tar)(?:\.(?:zst|gz|lzo))?$/.exec(archive)
+    if (!match || match[2] !== guestType || Number(match[3]) === targetVmid) {
+      throw new ProxmoxApiError('Archive de sauvegarde invalide ou incompatible avec la machine cible.')
+    }
+    const form = new URLSearchParams({ vmid: String(targetVmid), archive, unique: '1' })
+    return this.post<string>('/nodes/' + encodeURIComponent(node) + '/' + guestType, form)
   }
 
   getTaskStatus(node: string, upid: string): Promise<ProxmoxTaskStatus> {
