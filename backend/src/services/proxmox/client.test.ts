@@ -65,11 +65,13 @@ describe('ProxmoxClient', () => {
     const request = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(new Response(JSON.stringify({ data: { cpu: 0.2, memory: { used: 512, total: 1024 } } })))
       .mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ vmid: 100, name: 'router', status: 'running' }] })))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ vmid: 101, name: 'dns', status: 'running' }] })))\n      .mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ storage: 'local-lvm', type: 'lvmthin', used: 512, total: 2048, avail: 1536 }] })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ vmid: 101, name: 'dns', status: 'running' }] })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ storage: 'local-lvm', type: 'lvmthin', used: 512, total: 2048, avail: 1536 }] })))
     const client = new ProxmoxClient(credentials, request, 8_000, allowedCidrs)
     await expect(client.getNodeStatus('pve-1')).resolves.toMatchObject({ cpu: 0.2 })
     await expect(client.getNodeQemu('pve-1')).resolves.toHaveLength(1)
-    await expect(client.getNodeLxc('pve-1')).resolves.toHaveLength(1)\n    await expect(client.getNodeStorage('pve-1')).resolves.toMatchObject([{ storage: 'local-lvm', used: 512 }])
+    await expect(client.getNodeLxc('pve-1')).resolves.toHaveLength(1)
+    await expect(client.getNodeStorage('pve-1')).resolves.toMatchObject([{ storage: 'local-lvm', used: 512 }])
     expect(request.mock.calls.map(call => call[0])).toEqual([
       'https://192.168.1.10:8006/api2/json/nodes/pve-1/status',
       'https://192.168.1.10:8006/api2/json/nodes/pve-1/qemu',
