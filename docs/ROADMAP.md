@@ -1,22 +1,32 @@
 # Roadmap
 
-## V0.1 — first usable MVP
+## V0.1 — MVP foundation
 
-- [ ] Local authentication and authorization
-- [ ] Add a Proxmox server using a scoped API token
-- [ ] Secure credential encryption and rotation strategy
-- [x] Dashboard CPU/RAM en direct avec historique de session\n- [x] Inventaire et occupation des stockages Proxmox\n- [ ] Dashboard réseau et historique persistant
-- [x] Proxmox node, VM and LXC read-only inventory
-- [x] VM and LXC inventory
-- [ ] Confirmed start, stop and reboot actions
-- [ ] Storage overview
-- [ ] Task progress and operation history
-- [ ] French interface and English-ready localization structure
-- [ ] Automated tests and deployment hardening
+- [x] Local authentication, session management and first-admin bootstrap
+- [x] Database-backed administrator/user authorization
+- [x] Add Proxmox servers using scoped API tokens
+- [x] Encrypt stored Proxmox credentials at rest (AES-256-GCM)
+- [x] Strict Proxmox destination validation and IPv4 CIDR allowlist
+- [x] Proxmox node, QEMU VM and LXC inventory
+- [x] Storage overview and usage metrics
+- [x] CPU, RAM and network metrics with historical RRD charts
+- [x] VM/CT configuration summaries with safe-field allowlist
+- [x] Confirmed administrator start, graceful shutdown and reboot actions
+- [x] Proxmox task status, logs and persisted recent task history
+- [x] French-first dashboard and user administration
+- [x] Audit trail for authentication, user administration and Proxmox operations
+- [x] Backend/frontend automated tests and GitHub Actions CI
+- [ ] Atomic protection against concurrent last-administrator demotion/deletion
+- [ ] Explicit CSRF token strategy and tests for browser/API request boundaries
+- [ ] End-to-end tests against a disposable Proxmox environment
+- [ ] Production deployment hardening, TLS, backups and recovery verification
+- [ ] Security review and operational documentation
 
 ## Later
 
-- [ ] Optional HIS adapter for explicitly supported workflows
-- [ ] Multi-server overview
+- [ ] Multi-server overview and resource aggregation
 - [ ] Notifications and configurable alerts
 - [ ] Backup and restore workflows
+- [ ] More detailed storage and network management
+- [ ] Optional HIS adapter for explicitly supported workflows
+- [ ] English localization
