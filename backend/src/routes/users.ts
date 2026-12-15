@@ -78,6 +78,11 @@ usersRouter.patch('/:id/role', asyncHandler(async (req, res) => {
     return
   }
 
+  if (req.params.id === req.session.userId && user.role !== parsed.data.role) {
+    res.status(409).json({ error: 'Tu ne peux pas modifier ton propre rôle.' })
+    return
+  }
+
   if (user.role === 'admin' && parsed.data.role === 'user') {
     const adminCount = await User.countDocuments({ role: 'admin' })
     if (adminCount <= 1) {
