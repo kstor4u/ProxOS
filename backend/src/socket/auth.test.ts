@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getSocketUserId } from './auth.js'
+import { getSocketUserId, hasActiveSocketUser } from './auth.js'
 
 describe('getSocketUserId', () => {
   it('returns the authenticated session user id', () => {
