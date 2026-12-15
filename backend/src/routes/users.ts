@@ -65,7 +65,6 @@ usersRouter.post('/', asyncHandler(async (req, res) => {
     }
   }
 
-  // Admin creation must not race with a last-admin demotion or deletion.
   if (parsed.data.role === 'admin') {
     await withAdminMutationLock(createUser)
   } else {
@@ -85,7 +84,6 @@ usersRouter.patch('/:id/role', asyncHandler(async (req, res) => {
   }
 
   await withAdminMutationLock(async () => {
-    // Re-read under the lock: the role may have changed while waiting.
     const user = await User.findById(req.params.id)
     if (!user) {
       res.status(404).json({ error: 'Utilisateur introuvable.' })
@@ -106,8 +104,11 @@ usersRouter.patch('/:id/role', asyncHandler(async (req, res) => {
     }
 
     const previousRole = user.role
-    user.role = parsed.data.role
-    await user.save()
+    if (previousRole !== parsed.data.role) {
+      user.role = parsed.data.role
+      user.sessionVersion += 1
+      await user.save()
+    }
     await recordAuditEvent(req, { action: 'user.role.update', targetType: 'user', targetId: String(user._id), targetLabel: user.email, details: { previousRole, newRole: user.role } })
     res.json({ user: publicUser(user) })
   })
@@ -124,7 +125,6 @@ usersRouter.delete('/:id', asyncHandler(async (req, res) => {
   }
 
   await withAdminMutationLock(async () => {
-    // Re-read under the lock so concurrent role changes cannot stale this check.
     const user = await User.findById(req.params.id)
     if (!user) {
       res.status(404).json({ error: 'Utilisateur introuvable.' })
@@ -139,7 +139,6 @@ usersRouter.delete('/:id', asyncHandler(async (req, res) => {
       }
     }
 
-    // Remove the deleted account's encrypted Proxmox credentials as well.
     await ServerConnection.deleteMany({ ownerId: user._id })
     await user.deleteOne()
     await recordAuditEvent(req, { action: 'user.delete', targetType: 'user', targetId: String(user._id), targetLabel: user.email, details: { role: user.role } })
