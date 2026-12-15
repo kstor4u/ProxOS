@@ -9,12 +9,15 @@ export type AuditAction =
   | 'proxmox.server.create'
   | 'proxmox.server.delete'
   | 'proxmox.server.test'
+  | 'proxmox.guest.start'
+  | 'proxmox.guest.shutdown'
+  | 'proxmox.guest.reboot'
 
 interface AuditLogRecord {
   actorId?: string
   actorEmail: string
   action: AuditAction
-  targetType: 'user' | 'server' | 'session'
+  targetType: 'user' | 'server' | 'session' | 'guest'
   targetId?: string
   targetLabel?: string
   details?: Record<string, string | number | boolean>
@@ -32,11 +35,12 @@ const auditLogSchema = new Schema<AuditLogRecord>({
       'auth.login', 'auth.logout',
       'user.create', 'user.role.update', 'user.delete',
       'proxmox.server.create', 'proxmox.server.delete', 'proxmox.server.test',
+      'proxmox.guest.start', 'proxmox.guest.shutdown', 'proxmox.guest.reboot',
     ],
     required: true,
     index: true,
   },
-  targetType: { type: String, enum: ['user', 'server', 'session'], required: true },
+  targetType: { type: String, enum: ['user', 'server', 'session', 'guest'], required: true },
   targetId: { type: String, maxlength: 128, default: null },
   targetLabel: { type: String, maxlength: 254, default: null },
   // Deliberately limited to safe scalar metadata; never store credentials or request bodies.
