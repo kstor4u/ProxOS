@@ -19,6 +19,8 @@ export type ProxmoxRrdTimeframe = 'hour' | 'day' | 'week' | 'month' | 'year'
 export type ProxmoxGuestType = 'qemu' | 'lxc'
 export interface ProxmoxRrdSample { time: number; cpu?: number; memused?: number; memtotal?: number; netin?: number; netout?: number }
 export interface ProxmoxGuest { vmid: number; name?: string; status: string; cpu?: number; maxcpu?: number; mem?: number; maxmem?: number; disk?: number; maxdisk?: number; uptime?: number }
+export interface ProxmoxTaskStatus { status: 'running' | 'stopped'; exitstatus?: string; type?: string; user?: string; starttime?: number; endtime?: number }
+export interface ProxmoxTaskLogEntry { n: number; t: string }
 
 export interface ProxmoxNode {
   node: string
@@ -135,6 +137,21 @@ export class ProxmoxClient {
       throw new ProxmoxApiError('Identifiant ou action de machine Proxmox invalide.')
     }
     return this.post<string>('/nodes/' + encodeURIComponent(node) + '/' + guestType + '/' + vmid + '/status/' + action)
+  }
+
+  getTaskStatus(node: string, upid: string): Promise<ProxmoxTaskStatus> {
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(node) || !/^UPID:[A-Za-z0-9._:@-]{1,240}$/.test(upid)) {
+      throw new ProxmoxApiError('Identifiant de tâche Proxmox invalide.')
+    }
+    return this.get<ProxmoxTaskStatus>('/nodes/' + encodeURIComponent(node) + '/tasks/' + encodeURIComponent(upid) + '/status')
+  }
+
+  getTaskLog(node: string, upid: string, start = 0, limit = 200): Promise<ProxmoxTaskLogEntry[]> {
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(node) || !/^UPID:[A-Za-z0-9._:@-]{1,240}$/.test(upid) || !Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 500) {
+      throw new ProxmoxApiError('Paramètres de journal de tâche invalides.')
+    }
+    const query = new URLSearchParams({ start: String(start), limit: String(limit) })
+    return this.get<ProxmoxTaskLogEntry[]>('/nodes/' + encodeURIComponent(node) + '/tasks/' + encodeURIComponent(upid) + '/log?' + query.toString())
   }
 
   getVersion(): Promise<ProxmoxVersion> {
