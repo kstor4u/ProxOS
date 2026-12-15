@@ -6,6 +6,7 @@ import { env } from '../config/env.js'
 import { User } from '../models/User.js'
 import { requireAuth } from '../middleware/require-auth.js'
 import { asyncHandler } from '../middleware/async-handler.js'
+import { recordAuditEvent } from '../services/audit/record.js'
 
 export const authRouter = Router()
 
@@ -62,6 +63,7 @@ authRouter.post('/bootstrap', authLimiter, asyncHandler(async (req, res) => {
     })
     await new Promise<void>((resolve, reject) => req.session.regenerate((error) => error ? reject(error) : resolve()))
     req.session.userId = user.id
+    await recordAuditEvent(req, { action: 'auth.login', targetType: 'session', targetId: user.id, targetLabel: user.email, details: { method: 'bootstrap' } })
     res.status(201).json({ user: { id: user.id, email: user.email, role: user.role } })
   } catch (error) {
     // The unique partial index allows only one initial admin, even across app instances.
@@ -90,6 +92,7 @@ authRouter.post('/login', authLimiter, asyncHandler(async (req, res) => {
 
     await new Promise<void>((resolve, reject) => req.session.regenerate((error) => error ? reject(error) : resolve()))
     req.session.userId = user.id
+    await recordAuditEvent(req, { action: 'auth.login', targetType: 'session', targetId: user.id, targetLabel: user.email, details: { method: 'password' } })
     res.json({ user: { id: user.id, email: user.email, role: user.role } })
   } catch {
     res.status(500).json({ error: 'Connexion impossible.' })
@@ -106,13 +109,9 @@ authRouter.get('/me', requireAuth, asyncHandler(async (req, res) => {
   res.json({ user: { id: String(user._id), email: user.email, role: user.role } })
 }))
 
-authRouter.post('/logout', requireAuth, (req, res) => {
-  req.session.destroy((error) => {
-    if (error) {
-      res.status(500).json({ error: 'Déconnexion impossible.' })
-      return
-    }
-    res.clearCookie('proxos.sid', { httpOnly: true, sameSite: 'strict', secure: env.NODE_ENV === 'production', path: '/' })
-    res.status(204).end()
-  })
-})
+authRouter.post('/logout', requireAuth, asyncHandler(async (req, res) => {
+  await recordAuditEvent(req, { action: 'auth.logout', targetType: 'session', targetId: req.session.userId })
+  await new Promise<void>((resolve, reject) => req.session.destroy((error) => error ? reject(error) : resolve()))
+  res.clearCookie('proxos.sid', { httpOnly: true, sameSite: 'strict', secure: env.NODE_ENV === 'production', path: '/' })
+  res.status(204).end()
+}))
