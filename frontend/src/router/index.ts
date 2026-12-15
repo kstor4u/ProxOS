@@ -1,17 +1,22 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
+
 const router = createRouter({
- history:createWebHistory(),
- routes:[
-  {path:'/login',name:'login',component:()=>import('../views/LoginView.vue'),meta:{guestOnly:true}},
-  {path:'/',name:'dashboard',component:()=>import('../views/DashboardView.vue'),meta:{requiresAuth:true}},
-  {path:'/:pathMatch(.*)*',redirect:'/'},
- ],
+  history: createWebHistory(),
+  routes: [
+    { path: '/login', name: 'login', component: () => import('../views/LoginView.vue'), meta: { guestOnly: true } },
+    { path: '/', name: 'dashboard', component: () => import('../views/DashboardView.vue'), meta: { requiresAuth: true } },
+    { path: '/users', name: 'users', component: () => import('../views/UsersView.vue'), meta: { requiresAuth: true, requiresAdmin: true } },
+    { path: '/:pathMatch(.*)*', redirect: '/' },
+  ],
 })
-router.beforeEach(async(to)=>{
- const auth=useAuthStore()
- if(!auth.ready)await auth.loadSession()
- if(to.meta.requiresAuth&&!auth.user)return{name:'login'}
- if(to.meta.guestOnly&&auth.user)return{name:'dashboard'}
+
+router.beforeEach(async (to) => {
+  const auth = useAuthStore()
+  if (!auth.ready) await auth.loadSession()
+  if (to.meta.requiresAuth && !auth.user) return { name: 'login' }
+  if (to.meta.requiresAdmin && auth.user?.role !== 'admin') return { name: 'dashboard' }
+  if (to.meta.guestOnly && auth.user) return { name: 'dashboard' }
 })
+
 export default router
