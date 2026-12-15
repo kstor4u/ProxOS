@@ -121,7 +121,7 @@ async function runBackupAction(action:'create'|'restore',backup?:BackupInfo){
   if(action==='create'){
    r=await api.post<{taskId:string;action:string;trackingWarning?:boolean}>(base,{storage:backupStorage.value})
   }else{
-   r=await api.post<{taskId:string;action:string;targetVmid:number;trackingWarning?:boolean}>(base+'/restore',{archive:backup.volid,targetVmid:restoreTargetVmid.value})
+   r=await api.post<{taskId:string;action:string;targetVmid:number;trackingWarning?:boolean}>(base+'/restore',{archive:backup!.volid,targetVmid:restoreTargetVmid.value})
   }
   const taskVmid=action==='create'?guest.guest.vmid:restoreTargetVmid.value
   backupMessage.value=(action==='create'?'Sauvegarde lancée.':'Restauration lancée vers l’ID '+taskVmid+'.')+' Tâche : '+r.data.taskId+(r.data.trackingWarning?' — suivi local indisponible, consulte Proxmox.':'')
