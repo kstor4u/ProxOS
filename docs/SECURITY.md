@@ -2,23 +2,35 @@
 
 This project manages virtualization infrastructure. The MVP includes the controls marked complete below, but a production deployment still requires the remaining operational controls and a security review.
 
-- [x] User authentication and session management (initial implementation; further hardening and tests remain)
+- [x] User authentication and session management: HttpOnly, SameSite=Strict cookie, rolling expiry capped at seven days, MongoDB TTL cleanup, and session-version revocation
+- [x] Session invalidation after account deletion or role changes; HTTP middleware and Socket.IO event checks reject stale sessions
 - [x] Minimal setup-status endpoint with no-store response; bootstrap UI shown only before first account creation and when explicitly enabled
 - [x] Database-backed administrator authorization for user management and Proxmox mutations
-- [x] Socket.IO session authentication, strict frontend Origin check, and per-user rooms
+- [x] Socket.IO session authentication, strict frontend Origin check, per-user rooms, and per-event account/session-version checks
 - [ ] Role-based authorization for every sensitive endpoint
 - [x] CSRF protection for cookie-based sessions: exact `Origin`, required `X-ProxOS-Request: 1` custom header, and rejection of `Sec-Fetch-Site: cross-site`
 - [x] Strict CORS allowlist for the configured `FRONTEND_ORIGIN`
 - [x] Proxmox target allowlist: IPv4 literals, explicit CIDRs, port 8006, reserved-range rejection, and no DNS resolution
-- [ ] Proxmox API tokens stored encrypted at rest
-- [ ] Encryption key stored outside MongoDB and outside source control
-- [ ] TLS certificate validation enabled for Proxmox connections
-- [ ] Least-privilege Proxmox permissions
-- [ ] Rate limits and request size limits
+- [x] Proxmox API tokens stored encrypted at rest
+- [x] Encryption key supplied through environment configuration, outside MongoDB and source control
+- [x] TLS certificate validation enabled for Proxmox connections
+- [x] Authentication rate limits and JSON request size limit
 - [x] Audit events for successful logins/logouts, user administration, and Proxmox server operations
-- [ ] Explicit confirmation for destructive or disruptive actions
+- [x] Explicit confirmation for destructive or disruptive guest actions in the frontend
 - [ ] Backups and tested recovery procedure
 - [ ] Production container and network hardening
+
+## Session lifecycle
+
+The browser session cookie is HttpOnly, SameSite=Strict, and Secure in production. Its rolling lifetime defaults to 24 hours and cannot be configured above seven days. The MongoDB session store uses the same TTL and the native TTL index cleanup mechanism.
+
+Every authenticated session stores the account's `sessionVersion`. Changing a user's role increments that value, invalidating all of the user's previous sessions on their next API request. Socket.IO connections compare the same value before accepting each client event and disconnect when it no longer matches. Deleting an account invalidates its sessions through the account-existence check. Existing sessions without the field are treated as version zero for compatibility; they are invalidated after the account's version is incremented.
+
+## Browser request protection
+
+The API uses an HttpOnly session cookie with `SameSite=Strict`. Every state-changing request (`POST`, `PUT`, `PATCH`, `DELETE`) must include the exact configured `Origin` and the non-simple `X-ProxOS-Request: 1` header. Requests identified by Fetch Metadata as `Sec-Fetch-Site: cross-site` are rejected. The frontend Axios client supplies the custom header; browsers must preflight it, and CORS grants credentials only to `FRONTEND_ORIGIN`. Safe `GET`, `HEAD`, and `OPTIONS` requests do not require these mutation signals.
+
+This is layered CSRF protection, not a replacement for XSS prevention: a script executing in the trusted frontend origin can make authenticated requests. Keep dependencies patched, avoid unsafe HTML rendering, and deploy the frontend and API only over HTTPS.
 
 ## Proxmox destination policy
 
@@ -29,5 +41,3 @@ Only HTTPS URLs with an explicit port `8006` and an IPv4 literal are accepted. D
 This reduces DNS rebinding and arbitrary destination risks, but it is not a substitute for network segmentation: firewall rules should also restrict the backend container so it can reach only the intended Proxmox management addresses and required infrastructure services.
 
 The initial administrator is protected by a MongoDB unique partial index on `isInitialAdmin: true`. The bootstrap route waits for the index to initialize before accepting requests; concurrent attempts can produce at most one initial admin. New users default to the non-privileged `user` role.
-
-## Browser request protection\n\nThe API uses an HttpOnly session cookie with `SameSite=Strict`. Every state-changing request (`POST`, `PUT`, `PATCH`, `DELETE`) must include the exact configured `Origin` and the non-simple `X-ProxOS-Request: 1` header. Requests identified by Fetch Metadata as `Sec-Fetch-Site: cross-site` are rejected. The frontend Axios client supplies the custom header; browsers must preflight it, and CORS grants credentials only to `FRONTEND_ORIGIN`. Safe `GET`, `HEAD`, and `OPTIONS` requests do not require these mutation signals.\n\nThis is layered CSRF protection, not a replacement for XSS prevention: a script executing in the trusted frontend origin can make authenticated requests. Keep dependencies patched, avoid unsafe HTML rendering, and deploy the frontend and API only over HTTPS.
