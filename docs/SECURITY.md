@@ -65,3 +65,11 @@ Only HTTPS URLs with an explicit port `8006` and an IPv4 literal are accepted. D
 This reduces DNS rebinding and arbitrary destination risks, but it is not a substitute for network segmentation: firewall rules should also restrict the backend container so it can reach only the intended Proxmox management addresses and required infrastructure services.
 
 The initial administrator is protected by a MongoDB unique partial index on `isInitialAdmin: true`. The bootstrap route waits for the index to initialize before accepting requests; concurrent attempts can produce at most one initial admin. New users default to the non-privileged `user` role.
+
+## Telegram bot access
+
+The optional Telegram bot is disabled unless both `TELEGRAM_BOT_TOKEN` and `TELEGRAM_USER_MAP` are configured. The map explicitly associates numeric Telegram user IDs with existing ProxOS account emails. The bot accepts private chats only and reloads the mapped ProxOS account and current role for every command; removing a mapping or changing the account role takes effect on the next command.
+
+Read-only commands are available to mapped users. VM/CT start, graceful shutdown and reboot commands require the mapped account to have the current `admin` role and a separate one-time `/confirm CODE` within 60 seconds. Confirmations are bound to both the Telegram ID and ProxOS user ID. Successful actions create normal Proxmox task records and audit events. The bot does not accept commands from group chats.
+
+The bot uses Telegram long polling and stores its update offset in MongoDB. Run only one backend replica with the same bot token; this first implementation does not coordinate polling across replicas. Restrict outbound access to `api.telegram.org`, protect the bot token and environment file, and revoke/rotate the token through BotFather if it is exposed.

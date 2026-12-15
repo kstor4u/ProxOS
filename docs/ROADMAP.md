@@ -31,5 +31,5 @@
 - [x] Proxmox VM/CT snapshot listing, creation, deletion and rollback API with admin authorization, task tracking and audit trail
 - [ ] More detailed storage and network management
 - [ ] Optional HIS adapter for explicitly supported workflows
-- [ ] Optional Telegram bot interface with Telegram-ID allowlist, role mapping, confirmation and audit
+- [x] Optional Telegram bot interface with Telegram-ID allowlist, role mapping, confirmation and audit
 - [ ] English localization

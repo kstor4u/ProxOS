@@ -11,7 +11,7 @@ The browser must never receive Proxmox API credentials and must never call a Pro
 - `proxmox`: typed API client, node inventory, guests, storage, snapshots, backups and task tracking.
 - `his`: optional adapter for selected HIS capabilities; no arbitrary shell execution.
 - `monitoring`: polling/streaming, normalization and retention policy.
-- `workers`: bounded background jobs for long-running operations.
+- `workers`: bounded background jobs for long-running operations.\n- `telegram`: optional long-polling bot adapter with ProxOS account mapping and role-checked commands.
 
 ## Data
 
@@ -19,4 +19,4 @@ MongoDB stores application users, server connection metadata, encrypted credenti
 
 ## Security
 
-Use least-privilege Proxmox API tokens, encryption at rest with keys kept outside MongoDB, strict input schemas, per-action authorization, audit logs, TLS and explicit confirmation for disruptive actions. Production authentication and secret encryption are not implemented in this scaffold.
+Use least-privilege Proxmox API tokens, encryption at rest with keys kept outside MongoDB, strict input schemas, per-action authorization, audit logs, TLS and explicit confirmation for disruptive actions. The optional Telegram adapter maps Telegram IDs to ProxOS accounts and re-checks current roles before every command.

@@ -62,6 +62,29 @@ From a VM or container detail in the dashboard, administrators can list availabl
 
 These controls are on-demand, not a scheduler or retention manager. Configure and monitor Proxmox storage capacity and backup retention separately. The API token needs the relevant backup, storage-content read, and guest restore permissions; keep the token least-privileged.
 
+## Optional Telegram bot
+
+The bot is disabled by default. To enable it, create a bot with BotFather, then set both values in `backend/.env`:
+
+```dotenv
+TELEGRAM_BOT_TOKEN=your-bot-token
+TELEGRAM_USER_MAP='{"123456789":"admin@example.com","987654321":"user@example.com"}'
+```
+
+Replace the numeric keys with the actual Telegram user IDs and the values with existing ProxOS account emails. The bot resolves the account on every command, so the current ProxOS role is always used. Keep the token and mapping private; never commit them. Restart the backend after changing the mapping.
+
+The bot uses outbound HTTPS long polling to `api.telegram.org`; no inbound webhook port is needed. This first version supports one backend replica per bot token. It only responds in private chats.
+
+Commands:
+- `/servers` — list servers owned by the mapped ProxOS account.
+- `/status SERVER_ID` — Proxmox version and node status.
+- `/vms SERVER_ID` — QEMU/LXC inventory.
+- `/tasks SERVER_ID` — recent ProxOS-tracked tasks.
+- `/startvm SERVER_ID NODE qemu|lxc VMID`, `/shutdownvm ...`, `/rebootvm ...` — administrator-only actions.
+- `/confirm CODE` — confirm a pending action within 60 seconds; `/cancel CODE` cancels it.
+
+The confirmation code is bound to the Telegram ID and ProxOS account that requested the action. Successful actions are added to task history and the audit log. Restrict outbound network access to the required Proxmox management ranges and `api.telegram.org`.
+
 ## Operations
 
 - Check readiness with `docker compose ps`; backend health depends on MongoDB and the API health endpoint.
