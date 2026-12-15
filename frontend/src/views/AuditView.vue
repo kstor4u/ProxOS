@@ -1,0 +1,126 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { useAuthStore } from '../stores/auth'
+import { api, apiError } from '../services/api'
+
+interface AuditEvent {
+  id: string
+  actorEmail: string
+  action: string
+  targetType: string
+  targetId?: string
+  targetLabel?: string
+  details?: Record<string, string | number | boolean>
+  ipAddress?: string
+  createdAt: string
+}
+interface AuditResponse {
+  events: AuditEvent[]
+  pagination: { page: number; limit: number; total: number; pages: number }
+}
+
+const auth = useAuthStore()
+const router = useRouter()
+const events = ref<AuditEvent[]>([])
+const page = ref(1)
+const pages = ref(1)
+const total = ref(0)
+const loading = ref(false)
+const error = ref('')
+
+const actionLabels: Record<string, string> = {
+  'auth.login': 'Connexion',
+  'auth.logout': 'Déconnexion',
+  'user.create': 'Création utilisateur',
+  'user.role.update': 'Modification de rôle',
+  'user.delete': 'Suppression utilisateur',
+  'proxmox.server.create': 'Ajout serveur Proxmox',
+  'proxmox.server.delete': 'Suppression serveur Proxmox',
+  'proxmox.server.test': 'Test de connexion Proxmox',
+}
+
+function detailsLabel(event: AuditEvent) {
+  if (event.action === 'user.role.update') {
+    return `${event.details?.previousRole ?? '?'} → ${event.details?.newRole ?? '?'}`
+  }
+  if (event.action === 'user.create' || event.action === 'user.delete') return String(event.details?.role ?? '')
+  if (event.action === 'proxmox.server.test') {
+    return event.details?.result === 'success' ? 'Réussi' : 'Échec'
+  }
+  if (event.details?.method === 'bootstrap') return 'Initialisation'
+  if (event.details?.method === 'password') return 'Mot de passe'
+  return ''
+}
+
+async function loadEvents(nextPage = 1) {
+  loading.value = true
+  error.value = ''
+  try {
+    const { data } = await api.get<AuditResponse>('/audit', { params: { page: nextPage, limit: 50 } })
+    events.value = data.events
+    page.value = data.pagination.page
+    pages.value = Math.max(1, data.pagination.pages)
+    total.value = data.pagination.total
+  } catch (cause) {
+    error.value = apiError(cause, 'Impossible de charger le journal d’audit.')
+  } finally { loading.value = false }
+}
+
+function formatDate(value: string) {
+  return new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'medium' }).format(new Date(value))
+}
+
+async function logout() {
+  try { await auth.logout() } finally { await router.replace('/login') }
+}
+
+onMounted(() => loadEvents())
+</script>
+
+<template>
+  <main class="dashboard">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">PROXOS / ADMINISTRATION</p>
+        <h1>Journal d’audit</h1>
+        <p class="muted">Historique des connexions et des opérations sensibles.</p>
+      </div>
+      <div class="topbar-actions">
+        <button class="text-button" type="button" @click="router.push('/')">Tableau de bord</button>
+        <button class="text-button" type="button" @click="router.push('/users')">Utilisateurs</button>
+        <button class="text-button" type="button" @click="logout">Déconnexion</button>
+      </div>
+    </header>
+
+    <p v-if="error" class="notice error-notice" role="alert">{{ error }}</p>
+
+    <section class="panel audit-panel">
+      <div class="section-heading">
+        <div><p class="eyebrow">TRAÇABILITÉ</p><h2>Événements enregistrés</h2></div>
+        <span class="muted">{{ total }} événement(s)</span>
+      </div>
+      <p v-if="loading" class="muted" role="status">Chargement du journal…</p>
+      <div v-else-if="events.length" class="audit-list">
+        <article v-for="event in events" :key="event.id" class="audit-row">
+          <div class="audit-event-main">
+            <div class="audit-event-title">
+              <strong>{{ actionLabels[event.action] ?? event.action }}</strong>
+              <span v-if="detailsLabel(event)" class="audit-detail">{{ detailsLabel(event) }}</span>
+            </div>
+            <p class="audit-target">{{ event.targetLabel || event.targetId || event.targetType }}</p>
+            <small class="muted">Par {{ event.actorEmail }}<span v-if="event.ipAddress"> · {{ event.ipAddress }}</span></small>
+          </div>
+          <time :datetime="event.createdAt">{{ formatDate(event.createdAt) }}</time>
+        </article>
+      </div>
+      <p v-else-if="!loading" class="muted">Aucun événement enregistré pour le moment.</p>
+      <div class="audit-pagination">
+        <button class="text-button" type="button" :disabled="page <= 1 || loading" @click="loadEvents(page - 1)">← Précédent</button>
+        <span class="muted">Page {{ page }} / {{ pages }}</span>
+        <button class="text-button" type="button" :disabled="page >= pages || loading" @click="loadEvents(page + 1)">Suivant →</button>
+      </div>
+    </section>
+    <p class="footer-note">ProxOS · Le journal est consultable par les administrateurs uniquement.</p>
+  </main>
+</template>
