@@ -7,7 +7,7 @@ import { requireAdmin } from '../middleware/require-admin.js'
 import { asyncHandler } from '../middleware/async-handler.js'
 import { ServerConnection } from '../models/ServerConnection.js'
 import { decryptSecret, encryptSecret } from '../services/security/crypto.js'
-import { ProxmoxApiError, ProxmoxClient, type ProxmoxRrdTimeframe } from '../services/proxmox/client.js'
+import { ProxmoxApiError, ProxmoxClient, type ProxmoxRrdTimeframe, type ProxmoxGuestType } from '../services/proxmox/client.js'
 import { ProxmoxTargetError, validateProxmoxBaseUrl } from '../services/proxmox/target.js'
 import { recordAuditEvent } from '../services/audit/record.js'
 
@@ -118,6 +118,40 @@ proxmoxRouter.get('/servers/:id/resources', asyncHandler(async (req, res) => {
     connection.lastCheckedAt = new Date(); connection.lastStatus = 'offline'; await connection.save()
     const message = error instanceof ProxmoxApiError ? error.message : 'Impossible de récupérer les ressources Proxmox.'
     res.status(502).json({ error: message })
+  }
+}))
+
+proxmoxRouter.get('/servers/:id/guests/:node/:type/:vmid/rrd', asyncHandler(async (req, res) => {
+  const timeframeResult = z.enum(['hour', 'day', 'week', 'month', 'year']).safeParse(req.query.timeframe ?? 'hour')
+  if (!timeframeResult.success) { res.status(400).json({ error: 'Période historique invalide.' }); return }
+  if (!isValidObjectId(req.params.id)) { res.status(400).json({ error: 'Identifiant serveur invalide.' }); return }
+  if (!/^[A-Za-z0-9._-]{1,64}$/.test(req.params.node)) { res.status(400).json({ error: 'Identifiant de nœud invalide.' }); return }
+  const guestTypeResult = z.enum(['qemu', 'lxc']).safeParse(req.params.type)
+  if (!guestTypeResult.success) { res.status(400).json({ error: 'Type de machine invalide.' }); return }
+  if (!/^[0-9]{1,10}$/.test(req.params.vmid) || !Number.isSafeInteger(Number(req.params.vmid)) || Number(req.params.vmid) < 100) {
+    res.status(400).json({ error: 'Identifiant de machine invalide.' }); return
+  }
+  const guestType: ProxmoxGuestType = guestTypeResult.data
+  const vmid = Number(req.params.vmid)
+  const timeframe: ProxmoxRrdTimeframe = timeframeResult.data
+  const connection = await ServerConnection.findOne({ _id: req.params.id, ownerId: req.session.userId })
+    .select('+encryptedTokenSecret +encryptionIv +encryptionAuthTag')
+  if (!connection) { res.status(404).json({ error: 'Serveur introuvable.' }); return }
+
+  try {
+    const tokenSecret = decryptSecret({ ciphertext: connection.encryptedTokenSecret, iv: connection.encryptionIv, authTag: connection.encryptionAuthTag })
+    const client = new ProxmoxClient({ baseUrl: connection.baseUrl, username: connection.username, tokenId: connection.tokenId, tokenSecret }, fetch, 8_000, env.PROXMOX_ALLOWED_CIDRS)
+    try {
+      const rrd = await client.getGuestRrdData(req.params.node, guestType, vmid, timeframe)
+      res.setHeader('Cache-Control', 'no-store')
+      res.json({ rrd, fetchedAt: new Date().toISOString() })
+    } catch (error) {
+      const message = error instanceof ProxmoxApiError ? error.message : 'Historique temporairement indisponible.'
+      res.setHeader('Cache-Control', 'no-store')
+      res.json({ rrd: [], rrdError: message, fetchedAt: new Date().toISOString() })
+    }
+  } catch {
+    res.status(502).json({ error: 'Impossible de récupérer les métriques de cette machine.' })
   }
 }))
 
