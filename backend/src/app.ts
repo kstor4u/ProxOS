@@ -34,7 +34,7 @@ app.use(sessionMiddleware)
 app.use((req, res, next) => {
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
     const origin = req.get('origin')
-    if (origin && origin !== env.FRONTEND_ORIGIN) {
+    if (!origin || origin !== env.FRONTEND_ORIGIN) {
       res.status(403).json({ error: 'Origine de requête non autorisée.' })
       return
     }
