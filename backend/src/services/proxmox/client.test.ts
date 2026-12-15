@@ -114,6 +114,30 @@ describe('ProxmoxClient', () => {
     expect(() => client.getGuestRrdData('pve-1', 'qemu', vmid, 'hour')).toThrow('Identifiant de machine')
   })
 
+  it('runs only the supported graceful guest lifecycle actions', async () => {
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: 'UPID:pve-1:00001234:00000001:00000001:qmstart:100:root@pam:' })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: 'UPID:pve-1:00001234:00000001:00000002:vzshutdown:101:root@pam:' })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: 'UPID:pve-1:00001234:00000001:00000003:qmreboot:100:root@pam:' })))
+    const client = new ProxmoxClient(credentials, request, 8_000, allowedCidrs)
+    await expect(client.runGuestAction('pve-1', 'qemu', 100, 'start')).resolves.toContain('UPID:')
+    await expect(client.runGuestAction('pve-1', 'lxc', 101, 'shutdown')).resolves.toContain('UPID:')
+    await expect(client.runGuestAction('pve-1', 'qemu', 100, 'reboot')).resolves.toContain('UPID:')
+    expect(request.mock.calls.map(call => [call[0], (call[1] as RequestInit).method])).toEqual([
+      ['https://192.168.1.10:8006/api2/json/nodes/pve-1/qemu/100/status/start', 'POST'],
+      ['https://192.168.1.10:8006/api2/json/nodes/pve-1/lxc/101/status/shutdown', 'POST'],
+      ['https://192.168.1.10:8006/api2/json/nodes/pve-1/qemu/100/status/reboot', 'POST'],
+    ])
+  })
+
+  it('rejects invalid guest action identifiers before making a request', () => {
+    const request = vi.fn<typeof fetch>()
+    const client = new ProxmoxClient(credentials, request, 8_000, allowedCidrs)
+    expect(() => client.runGuestAction('bad/node', 'qemu', 100, 'start')).toThrow('Identifiant ou action')
+    expect(() => client.runGuestAction('pve-1', 'qemu', 99, 'shutdown')).toThrow('Identifiant ou action')
+    expect(request).not.toHaveBeenCalled()
+  })
+
   it('transforms authentication failures into explicit errors', async () => {
     const request = vi.fn<typeof fetch>().mockResolvedValue(new Response('', { status: 401 }))
     const client = new ProxmoxClient(credentials, request, 8_000, allowedCidrs)
