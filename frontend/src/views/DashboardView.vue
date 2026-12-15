@@ -87,6 +87,12 @@ async function loadResources(silent=false) {
  try {
   const r=await api.get<{resources:ResourceNode[];fetchedAt:string}>('/proxmox/servers/'+selectedServer.value+'/resources?timeframe='+timeframe.value)
   resources.value=r.data.resources;fetchedAt.value=r.data.fetchedAt
+  if(selectedGuest.value){
+   const node=r.data.resources.find(item=>item.node===selectedGuest.value?.node)
+   const list=selectedGuest.value.type==='qemu'?node?.qemu:node?.lxc
+   const updated=list?.find(item=>item.vmid===selectedGuest.value?.guest.vmid)
+   if(updated)selectedGuest.value={...selectedGuest.value,guest:updated}
+  }
   if(!silent)success.value='Ressources actualisées.'
   await loadServers()
   if(selectedGuest.value)void loadGuestRrd()
@@ -124,7 +130,7 @@ onUnmounted(()=>{if(refreshTimer)clearInterval(refreshTimer)})
  <div class="section-heading"><div><p class="eyebrow">DÉTAIL DE LA MACHINE</p><h3>{{selectedGuest.guest.name||((selectedGuest.type==='qemu'?'VM ':'CT ')+selectedGuest.guest.vmid)}}</h3></div><button class="text-button" @click="selectedGuest=null;guestRrd=[];guestRrdError='';guestConfig={};guestConfigError=''">Fermer</button></div>
  <div class="usage-grid"><div class="usage-card"><div><span>État</span><strong>{{selectedGuest.guest.status}}</strong></div></div><div class="usage-card"><div><span>Mémoire</span><strong>{{bytes(selectedGuest.guest.mem)}} / {{bytes(selectedGuest.guest.maxmem)}}</strong></div></div><div class="usage-card"><div><span>CPU alloué</span><strong>{{selectedGuest.guest.maxcpu??'—'}}</strong></div></div><div class="usage-card"><div><span>Disque</span><strong>{{bytes(selectedGuest.guest.disk)}} / {{bytes(selectedGuest.guest.maxdisk)}}</strong></div></div></div>
  <div v-if="auth.user?.role==='admin'" class="guest-actions">
-  <button v-if="selectedGuest.guest.status!=='running'" class="primary-button" :disabled="guestActionLoading" @click="runGuestAction('start')">{{guestActionLoading?'Envoi…':'Démarrer'}}</button>
+  <button v-if="selectedGuest.guest.status==='stopped'" class="primary-button" :disabled="guestActionLoading" @click="runGuestAction('start')">{{guestActionLoading?'Envoi…':'Démarrer'}}</button>
   <button v-if="selectedGuest.guest.status==='running'" class="text-button" :disabled="guestActionLoading" @click="runGuestAction('shutdown')">{{guestActionLoading?'Envoi…':'Arrêter proprement'}}</button>
   <button v-if="selectedGuest.guest.status==='running'" class="text-button" :disabled="guestActionLoading" @click="runGuestAction('reboot')">{{guestActionLoading?'Envoi…':'Redémarrer'}}</button>
  </div>
