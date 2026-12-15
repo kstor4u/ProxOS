@@ -24,13 +24,16 @@ describe('Proxmox target validation', () => {
   it.each([
     'https://127.0.0.1:8006',
     'https://169.254.169.254:8006',
-    'https://192.168.2.10:8006',
     'https://pve.example.test:8006',
     'https://[::1]:8006',
     'https://192.168.1.10:8443',
     'http://192.168.1.10:8006',
   ])('rejects unsafe or non-allowlisted target %s', (url) => {
     expect(() => validateProxmoxBaseUrl(url, ['0.0.0.0/0'])).toThrow()
+  })
+
+  it('rejects addresses outside the configured subnet', () => {
+    expect(() => validateProxmoxBaseUrl('https://192.168.2.10:8006', allowedCidrs)).toThrow('PROXMOX_ALLOWED_CIDRS')
   })
 
   it('rejects a target when no allowlist is configured', () => {
