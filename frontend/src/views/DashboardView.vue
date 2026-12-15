@@ -59,7 +59,7 @@ async function loadGuestConfig(){
   if(selectedServer.value===serverId&&selectedGuest.value?.node===guest.node&&selectedGuest.value.guest.vmid===guest.guest.vmid&&selectedGuest.value.type===guest.type)guestConfigLoading.value=false
  }
 }
-function configLabel(key:string){return key.replace(/(\\d+)/g,' $1').replace(/^./,letter=>letter.toUpperCase())}
+function configLabel(key:string){return key.replace(/(\d+)/g,' $1').replace(/^./,letter=>letter.toUpperCase())}
 function toggleGuest(node:string,type:'qemu'|'lxc',guest:GuestInfo){
  if(selectedGuest.value?.node===node&&selectedGuest.value.type===type&&selectedGuest.value.guest.vmid===guest.vmid){selectedGuest.value=null;guestRrd.value=[];guestRrdError.value='';guestConfig.value={};guestConfigError.value='';return}
  selectedGuest.value={node,type,guest};void loadGuestRrd();void loadGuestConfig()
