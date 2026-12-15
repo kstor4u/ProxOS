@@ -84,9 +84,16 @@ proxmoxProvisioningRouter.get('/servers/:id/nodes/:node/provisioning-options', a
     const diskStorages = usable.filter(s => s.content!.split(',').some(c => c === 'images' || c === 'rootdir')).map(s => ({ storage: s.storage, content: s.content }))
     const templateStorages = usable.filter(s => s.content!.split(',').includes('vztmpl')).map(s => ({ storage: s.storage, content: s.content }))
     const isoStorages = usable.filter(s => s.content!.split(',').includes('iso')).map(s => ({ storage: s.storage, content: s.content }))
-    const [templates, isos] = await Promise.all([Promise.all(templateStorages.map(async s => {
-      try { return await client.getStorageContent(node, s.storage, 'vztmpl') } catch { return [] }
-    }))).flat().filter(item => typeof item.volid === 'string' && /^([A-Za-z0-9][A-Za-z0-9._-]{0,63}):vztmpl\/[A-Za-z0-9._+/-]{1,220}\.tar\.(?:gz|zst|xz)$/.test(item.volid))
+    const [templateResults, isoResults] = await Promise.all([
+      Promise.all(templateStorages.map(async s => {
+        try { return await client.getStorageContent(node, s.storage, 'vztmpl') } catch { return [] }
+      })),
+      Promise.all(isoStorages.map(async s => {
+        try { return await client.getStorageContent(node, s.storage, 'iso') } catch { return [] }
+      })),
+    ])
+    const templates = templateResults.flat().filter(item => typeof item.volid === 'string' && /^([A-Za-z0-9][A-Za-z0-9._-]{0,63}):vztmpl\\/[A-Za-z0-9._+/-]{1,220}\\.tar\\.(?:gz|zst|xz)$/.test(item.volid))
+    const isos = isoResults.flat().filter(item => typeof item.volid === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}:iso\\/[A-Za-z0-9][A-Za-z0-9._+-]{0,180}\\.iso$/i.test(item.volid))
     res.setHeader('Cache-Control', 'no-store')
     res.json({ diskStorages, templateStorages: templateStorages.map(s => ({ storage: s.storage })), templates: templates.map(t => ({ volid: t.volid, size: t.size })), isoStorages: isoStorages.map(s => ({ storage: s.storage })), isos: isos.map(t => ({ volid: t.volid, size: t.size })) })
   } catch (error) {

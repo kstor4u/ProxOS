@@ -311,7 +311,7 @@ export class ProxmoxClient {
       !/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/.test(config.name) || !Number.isSafeInteger(config.cores) || config.cores < 1 || config.cores > 64 ||
       !Number.isSafeInteger(config.memory) || config.memory < 512 || config.memory > 1048576 ||
       !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(config.diskStorage) || !Number.isSafeInteger(config.diskSizeGb) || config.diskSizeGb < 8 || config.diskSizeGb > 4096 ||
-      !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(config.bridge)) {
+      !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(config.bridge) || (config.iso !== undefined && (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}:iso\\/[A-Za-z0-9][A-Za-z0-9._+-]{0,180}\\.iso$/i.test(config.iso) || /(?:^|\\/)\\.{1,2}(?:\\/|$)/.test(config.iso)))) {
       throw new ProxmoxApiError('Paramètres de création de VM invalides.')
     }
     const form = new URLSearchParams({
