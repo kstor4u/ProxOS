@@ -7,7 +7,7 @@ import { requireAdmin } from '../middleware/require-admin.js'
 import { asyncHandler } from '../middleware/async-handler.js'
 import { ServerConnection } from '../models/ServerConnection.js'
 import { decryptSecret, encryptSecret } from '../services/security/crypto.js'
-import { ProxmoxApiError, ProxmoxClient } from '../services/proxmox/client.js'
+import { ProxmoxApiError, ProxmoxClient, type ProxmoxRrdTimeframe } from '../services/proxmox/client.js'
 import { ProxmoxTargetError, validateProxmoxBaseUrl } from '../services/proxmox/target.js'
 import { recordAuditEvent } from '../services/audit/record.js'
 
@@ -97,6 +97,9 @@ proxmoxRouter.delete('/servers/:id', requireAdmin, asyncHandler(async (req, res)
 
 
 proxmoxRouter.get('/servers/:id/resources', asyncHandler(async (req, res) => {
+  const timeframeResult = z.enum(['hour', 'day', 'week', 'month', 'year']).safeParse(req.query.timeframe ?? 'hour')
+  if (!timeframeResult.success) { res.status(400).json({ error: 'Période historique invalide.' }); return }
+  const timeframe: ProxmoxRrdTimeframe = timeframeResult.data
   if (!isValidObjectId(req.params.id)) { res.status(400).json({ error: 'Identifiant invalide.' }); return }
   const connection = await ServerConnection.findOne({ _id: req.params.id, ownerId: req.session.userId }).select('+encryptedTokenSecret +encryptionIv +encryptionAuthTag')
   if (!connection) { res.status(404).json({ error: 'Serveur introuvable.' }); return }
@@ -106,8 +109,8 @@ proxmoxRouter.get('/servers/:id/resources', asyncHandler(async (req, res) => {
     const nodes = await client.getNodes()
     const resources = await Promise.all(nodes.map(async (node) => {
       if (!/^[A-Za-z0-9._-]{1,64}$/.test(node.node)) throw new ProxmoxApiError('Proxmox a renvoyé un nom de nœud invalide.')
-      const [details, qemu, lxc] = await Promise.all([client.getNodeStatus(node.node), client.getNodeQemu(node.node), client.getNodeLxc(node.node)])
-      return { ...node, details, qemu, lxc }
+      const [details, qemu, lxc, storage, rrd] = await Promise.all([client.getNodeStatus(node.node), client.getNodeQemu(node.node), client.getNodeLxc(node.node), client.getNodeStorage(node.node), client.getNodeRrdData(node.node, timeframe)])
+      return { ...node, details, qemu, lxc, storage, rrd }
     }))
     connection.lastCheckedAt = new Date(); connection.lastStatus = 'online'; await connection.save()
     res.setHeader('Cache-Control', 'no-store'); res.json({ resources, fetchedAt: new Date().toISOString() })
