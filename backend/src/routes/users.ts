@@ -6,6 +6,7 @@ import { asyncHandler } from '../middleware/async-handler.js'
 import { requireAdmin } from '../middleware/require-admin.js'
 import { User } from '../models/User.js'
 import { ServerConnection } from '../models/ServerConnection.js'
+import { recordAuditEvent } from '../services/audit/record.js'
 
 export const usersRouter = Router()
 usersRouter.use(requireAdmin)
@@ -51,6 +52,7 @@ usersRouter.post('/', asyncHandler(async (req, res) => {
       role: parsed.data.role,
       isInitialAdmin: false,
     })
+    await recordAuditEvent(req, { action: 'user.create', targetType: 'user', targetId: String(user._id), targetLabel: user.email, details: { role: user.role } })
     res.status(201).json({ user: publicUser(user) })
   } catch (error) {
     if (error && typeof error === 'object' && 'code' in error && error.code === 11000) {
@@ -91,8 +93,10 @@ usersRouter.patch('/:id/role', asyncHandler(async (req, res) => {
     }
   }
 
+  const previousRole = user.role
   user.role = parsed.data.role
   await user.save()
+  await recordAuditEvent(req, { action: 'user.role.update', targetType: 'user', targetId: String(user._id), targetLabel: user.email, details: { previousRole, newRole: user.role } })
   res.json({ user: publicUser(user) })
 }))
 
@@ -123,5 +127,6 @@ usersRouter.delete('/:id', asyncHandler(async (req, res) => {
   // Remove the deleted account's encrypted Proxmox credentials as well.
   await ServerConnection.deleteMany({ ownerId: user._id })
   await user.deleteOne()
+  await recordAuditEvent(req, { action: 'user.delete', targetType: 'user', targetId: String(user._id), targetLabel: user.email, details: { role: user.role } })
   res.status(204).end()
 }))
