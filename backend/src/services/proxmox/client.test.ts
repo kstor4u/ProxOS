@@ -122,7 +122,7 @@ describe('ProxmoxClient', () => {
     }, { bridge: 'vmbr2', firewall: true, vlanTag: 30 })
     expect(request).toHaveBeenCalledWith(
       'https://192.168.1.10:8006/api2/json/nodes/pve-1/qemu/100/config',
-      expect.objectContaining({ method: 'PUT', body: 'net0=virtio%3DAA%3ABB%3ACC%3ADD%3AEE%3AFF%2Cqueues%3D4%2Cbridge%3Dvmbr2%2Cfirewall%3D1%2Ctag%3D30' }),
+      expect.objectContaining({ method: 'PUT', body: 'net0=virtio%3DAA%3ABB%3ACC%3ADD%3AEE%3AFF%2Cbridge%3Dvmbr2%2Cfirewall%3D1%2Cqueues%3D4%2Ctag%3D30' }),
     )
   })
 
