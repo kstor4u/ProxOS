@@ -1,46 +1,145 @@
 import { Router } from 'express'
+import { isValidObjectId } from 'mongoose'
 import { z } from 'zod'
 import { env } from '../config/env.js'
 import { requireAuth } from '../middleware/require-auth.js'
+import { ServerConnection } from '../models/ServerConnection.js'
+import { decryptSecret, encryptSecret } from '../services/security/crypto.js'
 import { ProxmoxApiError, ProxmoxClient } from '../services/proxmox/client.js'
 
 export const proxmoxRouter = Router()
 proxmoxRouter.use(requireAuth)
 
-const testConnectionSchema = z.object({
-  baseUrl: z.string().url().max(512),
+const credentialsSchema = z.object({
+  baseUrl: z.string().url().max(512).refine((value) => {
+    try { return new URL(value).protocol === 'https:' } catch { return false }
+  }, 'HTTPS est obligatoire.'),
   username: z.string().min(1).max(128),
   tokenId: z.string().min(1).max(128),
   tokenSecret: z.string().min(1).max(512),
 }).strict()
 
+const createSchema = credentialsSchema.extend({ name: z.string().trim().min(1).max(80) }).strict()
+
+function publicConnection(connection: any) {
+  return {
+    id: String(connection._id),
+    name: connection.name,
+    baseUrl: connection.baseUrl,
+    username: connection.username,
+    tokenId: connection.tokenId,
+    lastCheckedAt: connection.lastCheckedAt,
+    lastStatus: connection.lastStatus,
+    createdAt: connection.createdAt,
+  }
+}
+
+proxmoxRouter.get('/servers', async (req, res) => {
+  const connections = await ServerConnection.find({ ownerId: req.session.userId })
+    .sort({ createdAt: -1 }).lean()
+  res.json({ servers: connections.map(publicConnection) })
+})
+
+proxmoxRouter.post('/servers', async (req, res) => {
+  const parsed = createSchema.safeParse(req.body)
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Informations du serveur invalides.' })
+    return
+  }
+  try {
+    const encrypted = encryptSecret(parsed.data.tokenSecret)
+    const connection = await ServerConnection.create({
+      ownerId: req.session.userId,
+      name: parsed.data.name,
+      baseUrl: new URL(parsed.data.baseUrl).origin,
+      username: parsed.data.username,
+      tokenId: parsed.data.tokenId,
+      encryptedTokenSecret: encrypted.ciphertext,
+      encryptionIv: encrypted.iv,
+      encryptionAuthTag: encrypted.authTag,
+    })
+    res.status(201).json({ server: publicConnection(connection) })
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 11000) {
+      res.status(409).json({ error: 'Ce serveur est déjà enregistré.' })
+      return
+    }
+    res.status(500).json({ error: 'Impossible d’enregistrer le serveur.' })
+  }
+})
+
+proxmoxRouter.delete('/servers/:id', async (req, res) => {
+  if (!isValidObjectId(req.params.id)) {
+    res.status(400).json({ error: 'Identifiant invalide.' })
+    return
+  }
+  const result = await ServerConnection.deleteOne({ _id: req.params.id, ownerId: req.session.userId })
+  if (!result.deletedCount) {
+    res.status(404).json({ error: 'Serveur introuvable.' })
+    return
+  }
+  res.status(204).end()
+})
+
+proxmoxRouter.post('/servers/:id/test', async (req, res) => {
+  if (!env.PROXMOX_TEST_ENDPOINT_ENABLED) {
+    res.status(404).json({ error: 'Test de connexion désactivé dans la configuration.' })
+    return
+  }
+  if (!isValidObjectId(req.params.id)) {
+    res.status(400).json({ error: 'Identifiant invalide.' })
+    return
+  }
+  const connection = await ServerConnection.findOne({ _id: req.params.id, ownerId: req.session.userId })
+    .select('+encryptedTokenSecret +encryptionIv +encryptionAuthTag')
+  if (!connection) {
+    res.status(404).json({ error: 'Serveur introuvable.' })
+    return
+  }
+
+  try {
+    const tokenSecret = decryptSecret({
+      ciphertext: connection.encryptedTokenSecret,
+      iv: connection.encryptionIv,
+      authTag: connection.encryptionAuthTag,
+    })
+    const client = new ProxmoxClient({
+      baseUrl: connection.baseUrl,
+      username: connection.username,
+      tokenId: connection.tokenId,
+      tokenSecret,
+    })
+    const [version, nodes] = await Promise.all([client.getVersion(), client.getNodes()])
+    connection.lastCheckedAt = new Date()
+    connection.lastStatus = 'online'
+    await connection.save()
+    res.json({ connected: true, version: version.version, release: version.release, nodes })
+  } catch (error) {
+    connection.lastCheckedAt = new Date()
+    connection.lastStatus = 'offline'
+    await connection.save()
+    const message = error instanceof ProxmoxApiError ? error.message : 'Échec du test de connexion Proxmox.'
+    res.status(502).json({ error: message })
+  }
+})
+
+// Temporary credential-only test route; kept disabled by default.
 proxmoxRouter.post('/test-connection', async (req, res) => {
   if (!env.PROXMOX_TEST_ENDPOINT_ENABLED) {
     res.status(404).json({ error: 'Test de connexion désactivé dans la configuration.' })
     return
   }
-
-  const parsed = testConnectionSchema.safeParse(req.body)
+  const parsed = credentialsSchema.safeParse(req.body)
   if (!parsed.success) {
     res.status(400).json({ error: 'Paramètres de connexion invalides.' })
     return
   }
-
   try {
     const client = new ProxmoxClient(parsed.data)
     const [version, nodes] = await Promise.all([client.getVersion(), client.getNodes()])
-    res.json({
-      connected: true,
-      version: version.version,
-      release: version.release,
-      nodes: nodes.map(({ node, status, cpu, maxcpu, mem, maxmem }) => ({
-        node, status, cpu, maxcpu, mem, maxmem,
-      })),
-    })
+    res.json({ connected: true, version: version.version, release: version.release, nodes })
   } catch (error) {
-    const message = error instanceof ProxmoxApiError
-      ? error.message
-      : 'Échec du test de connexion Proxmox.'
+    const message = error instanceof ProxmoxApiError ? error.message : 'Échec du test de connexion Proxmox.'
     res.status(502).json({ error: message })
   }
 })
