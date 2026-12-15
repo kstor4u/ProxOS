@@ -25,12 +25,12 @@ const common = {
   bridge: bridgeSchema,
 }
 const qemuSchema = z.object({
-  ...common, name: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/),
+  ...common, memory: z.number().int().min(512).max(1048576), name: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/),
   diskStorage: storageSchema, diskSizeGb: z.number().int().min(8).max(4096),
 }).strict()
 const lxcSchema = z.object({
   ...common, hostname: z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/),
-  template: z.string().min(1).max(255), rootfsStorage: storageSchema, diskSizeGb: z.number().int().min(2).max(4096),
+  template: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}:vztmpl\/[A-Za-z0-9._+/-]{1,220}\.tar\.(?:gz|zst|xz)$/), rootfsStorage: storageSchema, diskSizeGb: z.number().int().min(2).max(4096),
 }).strict()
 
 async function loadClient(serverId: string, ownerId: string) {

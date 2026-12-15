@@ -27,6 +27,7 @@
 
 - [ ] Multi-server overview and resource aggregation
 - [ ] Notifications and configurable alerts
+- [x] Proxmox VM/CT creation from validated storage/templates, cluster-wide ID checks, task tracking and audit
 - [x] Proxmox VM/CT backup inventory, creation and restore to a new VM/CT ID
 - [x] Proxmox VM/CT snapshot listing, creation, deletion and rollback API with admin authorization, task tracking and audit trail
 - [ ] More detailed storage and network management

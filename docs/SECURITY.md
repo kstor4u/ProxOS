@@ -17,6 +17,7 @@ This project manages virtualization infrastructure. The MVP includes the control
 - [x] Authentication rate limits and JSON request size limit
 - [x] Audit events for successful logins/logouts, user administration, and Proxmox server operations
 - [x] Explicit confirmation for destructive or disruptive guest actions in the frontend
+- [x] VM/CT provisioning is administrator-only, validates node/storage/template selections, creates guests stopped, and records task/audit events
 - [ ] Backups and tested recovery procedure
 - [ ] Production container and network hardening
 
@@ -36,7 +37,7 @@ The route review covers all registered routers:
 | `/api/proxmox/*` | Authenticated session for reads; every server/guest mutation and connection-test endpoint additionally requires administrator |
 | Proxmox server, task, guest configuration and metrics reads | Scoped to the authenticated user's owned server/task records |
 
-The Proxmox router applies authentication at router level. Server creation/deletion, guest start/shutdown/reboot, and both connection-test routes add the administrator middleware. User and audit routers apply administrator authorization to the whole router. Ownership filters are applied to server and task lookups, including task status and log retrieval.
+The Proxmox router applies authentication at router level. Server creation/deletion, guest start/shutdown/reboot, VM/CT provisioning, snapshot/backup mutations, and both connection-test routes add the administrator middleware. User and audit routers apply administrator authorization to the whole router. Ownership filters are applied to server and task lookups, including task status and log retrieval.
 
 This is a code-level route and middleware review, not a substitute for integration tests against a disposable Proxmox environment or an independent security assessment. Re-run the review whenever routes or middleware are added.
 

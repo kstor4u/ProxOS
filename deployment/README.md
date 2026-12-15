@@ -62,6 +62,12 @@ From a VM or container detail in the dashboard, administrators can list availabl
 
 These controls are on-demand, not a scheduler or retention manager. Configure and monitor Proxmox storage capacity and backup retention separately. The API token needs the relevant backup, storage-content read, and guest restore permissions; keep the token least-privileged.
 
+## VM and container provisioning
+
+Administrators can create a basic QEMU VM or unprivileged LXC container from the dashboard. The wizard loads active node storages and available LXC templates from Proxmox, then submits only a small allowlisted configuration: CPU, memory, disk size, storage, bridge, and guest identity. New guests are created stopped; VM IDs are checked across all cluster nodes before submission. No guest password is collected or persisted. Install LXC templates on a template-capable Proxmox storage before creating containers. The Proxmox API token needs the relevant VM/CT allocation, storage allocation/content-read, and network permissions.
+
+This initial provisioning workflow does not yet install an operating system into QEMU VMs, manage cloud-init, configure advanced hardware, or provide post-creation editing. QEMU VMs are created with an empty virtual disk and must be installed/configured separately.
+
 ## Optional Telegram bot
 
 The bot is disabled by default. To enable it, create a bot with BotFather, then set both values in `backend/.env`:
