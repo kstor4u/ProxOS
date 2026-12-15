@@ -44,13 +44,14 @@ function chartOption(samples:RrdSample[]) {
 async function loadServers(){const r=await api.get<{servers:Server[]}>('/proxmox/servers');servers.value=r.data.servers}
 async function loadGuestRrd(){
  if(!selectedServer.value||!selectedGuest.value)return
- const guest=selectedGuest.value
+ const guest=selectedGuest.value,serverId=selectedServer.value,period=timeframe.value
+ const isCurrent=()=>selectedServer.value===serverId&&timeframe.value===period&&selectedGuest.value?.node===guest.node&&selectedGuest.value.guest.vmid===guest.guest.vmid&&selectedGuest.value.type===guest.type
  guestRrdLoading.value=true;guestRrdError.value='';guestRrd.value=[]
  try {
-  const r=await api.get<{rrd:RrdSample[];rrdError?:string}>('/proxmox/servers/'+selectedServer.value+'/guests/'+encodeURIComponent(guest.node)+'/'+guest.type+'/'+guest.guest.vmid+'/rrd?timeframe='+timeframe.value)
-  if(selectedGuest.value?.node===guest.node&&selectedGuest.value.guest.vmid===guest.guest.vmid&&selectedGuest.value.type===guest.type){guestRrd.value=r.data.rrd??[];guestRrdError.value=r.data.rrdError??''}
- } catch(e) {guestRrdError.value=apiError(e,'Historique de cette machine indisponible.')}
- finally {guestRrdLoading.value=false}
+  const r=await api.get<{rrd:RrdSample[];rrdError?:string}>('/proxmox/servers/'+serverId+'/guests/'+encodeURIComponent(guest.node)+'/'+guest.type+'/'+guest.guest.vmid+'/rrd?timeframe='+period)
+  if(isCurrent()){guestRrd.value=r.data.rrd??[];guestRrdError.value=r.data.rrdError??''}
+ } catch(e) {if(isCurrent())guestRrdError.value=apiError(e,'Historique de cette machine indisponible.')}
+ finally {if(isCurrent())guestRrdLoading.value=false}
 }
 async function loadGuestConfig(){
  if(!selectedServer.value||!selectedGuest.value)return
@@ -120,6 +121,7 @@ async function runGuestAction(action:'start'|'shutdown'|'reboot'){
   const r=await api.post<{accepted:boolean;taskId:string;action:string}>(path,{action})
   guestActionMessage.value=prompts[action]+' demandé. Tâche Proxmox : '+r.data.taskId
   watchTask({serverId:selectedServer.value,taskId:r.data.taskId,node:guest.node,vmid:guest.guest.vmid,action})
+  void loadRecentTasks(selectedServer.value)
   await loadResources()
  }catch(e){error.value=apiError(e,'Action Proxmox impossible. Vérifie les permissions du token API.')}
  finally{guestActionLoading.value=false}
