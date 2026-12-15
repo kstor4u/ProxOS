@@ -80,7 +80,7 @@ onMounted(async () => {
         <p class="muted">Gère les comptes et les droits d’accès à ProxOS.</p>
       </div>
       <div class="topbar-actions">
-        <button class="text-button" type="button" @click="router.push('/')">Retour au tableau de bord</button>
+        <button class="text-button" type="button" @click="router.push('/')">Tableau de bord</button><button class="text-button" type="button" @click="router.push('/audit')">Journal d’audit</button>
         <button class="text-button" type="button" @click="logout">Déconnexion</button>
       </div>
     </header>
