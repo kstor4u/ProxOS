@@ -13,7 +13,7 @@ app.set('trust proxy', env.NODE_ENV === 'production' ? 1 : false)
 app.use(helmet())
 app.use(cors({ origin: env.FRONTEND_ORIGIN, credentials: true }))
 app.use(express.json({ limit: '1mb' }))
-app.use(session({
+export const sessionMiddleware = session({
   name: 'proxos.sid',
   secret: env.SESSION_SECRET,
   store: MongoStore.create({ mongoUrl: env.MONGODB_URI, collectionName: 'sessions' }),
@@ -27,7 +27,7 @@ app.use(session({
     maxAge: env.SESSION_MAX_AGE_MS,
     path: '/',
   },
-}))
+})
 
 // Reject cross-origin state-changing browser requests. SameSite cookies provide an additional layer.
 app.use((req, res, next) => {
