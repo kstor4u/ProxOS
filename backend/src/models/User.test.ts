@@ -7,6 +7,11 @@ describe('User schema security defaults', () => {
     expect(user.role).toBe('user')
   })
 
+  it('starts session versions at zero', () => {
+    const user = new User({ email: 'user@example.invalid', passwordHash: 'hash' })
+    expect(user.sessionVersion).toBe(0)
+  })
+
   it('defines a unique partial index for the single initial administrator', () => {
     const index = User.schema.indexes().find(([fields, options]) =>
       fields.isInitialAdmin === 1 && options.name === 'one_initial_admin',
