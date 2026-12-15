@@ -188,7 +188,7 @@ export class ProxmoxClient {
       throw new ProxmoxApiError('Paramètres réseau invalides.')
     }
     const current = currentConfig.net0
-    if (typeof current !== 'string' || current.length > 2048 || /[\\r\\n]/.test(current)) {
+    if (typeof current !== 'string' || current.length > 2048 || /[\r\n]/.test(current)) {
       throw new ProxmoxApiError('Interface réseau principale introuvable ou invalide.')
     }
     const parts = current.split(',')
