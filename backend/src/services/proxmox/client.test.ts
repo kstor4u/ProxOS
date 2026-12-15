@@ -83,6 +83,19 @@ describe('ProxmoxClient', () => {
     ])
   })
 
+  it('reads QEMU and LXC guest configuration from their API paths', async () => {
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: { name: 'router', cores: 4, memory: 4096, net0: 'virtio=AA:BB:CC:DD:EE:FF,bridge=vmbr0' } })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: { hostname: 'dns', cores: 2, memory: 1024, rootfs: 'local-lvm:subvol-101-disk-0,size=8G' } })))
+    const client = new ProxmoxClient(credentials, request, 8_000, allowedCidrs)
+    await expect(client.getGuestConfig('pve-1', 'qemu', 100)).resolves.toMatchObject({ name: 'router', cores: 4 })
+    await expect(client.getGuestConfig('pve-1', 'lxc', 101)).resolves.toMatchObject({ hostname: 'dns', memory: 1024 })
+    expect(request.mock.calls.map(call => call[0])).toEqual([
+      'https://192.168.1.10:8006/api2/json/nodes/pve-1/qemu/100/config',
+      'https://192.168.1.10:8006/api2/json/nodes/pve-1/lxc/101/config',
+    ])
+  })
+
   it('reads QEMU and LXC guest historical metrics using validated IDs', async () => {
     const request = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ time: 1765800000, cpu: 0.1, memused: 256, memtotal: 512 }] })))
