@@ -56,6 +56,12 @@ docker compose start backend frontend
 
 Test restore procedures on an isolated instance before relying on them. Keep a separate protected recovery copy of the exact encryption key and production environment settings. Do not put backups, `.env` files, or secret material in Git.
 
+## Proxmox guest backups
+
+From a VM or container detail in the dashboard, administrators can list available backup archives on active Proxmox storages that advertise backup content, start a vzdump backup in snapshot mode with Zstandard compression, and restore an archive to a new VM/CT ID. The restore workflow checks that the archive belongs to the selected source guest, refuses an ID already present on the node, and requests unique network identifiers. Operations are tracked as Proxmox tasks and written to the audit log.
+
+These controls are on-demand, not a scheduler or retention manager. Configure and monitor Proxmox storage capacity and backup retention separately. The API token needs the relevant backup, storage-content read, and guest restore permissions; keep the token least-privileged.
+
 ## Operations
 
 - Check readiness with `docker compose ps`; backend health depends on MongoDB and the API health endpoint.
