@@ -83,6 +83,24 @@ describe('ProxmoxClient', () => {
     ])
   })
 
+  it('reads QEMU and LXC guest historical metrics using validated IDs', async () => {
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ time: 1765800000, cpu: 0.1, memused: 256, memtotal: 512 }] })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ time: 1765800000, cpu: 0.3 }] })))
+    const client = new ProxmoxClient(credentials, request, 8_000, allowedCidrs)
+    await expect(client.getGuestRrdData('pve-1', 'qemu', 100, 'hour')).resolves.toMatchObject([{ cpu: 0.1 }])
+    await expect(client.getGuestRrdData('pve-1', 'lxc', 101, 'day')).resolves.toMatchObject([{ cpu: 0.3 }])
+    expect(request.mock.calls.map(call => call[0])).toEqual([
+      'https://192.168.1.10:8006/api2/json/nodes/pve-1/qemu/100/rrddata?timeframe=hour&cf=AVERAGE',
+      'https://192.168.1.10:8006/api2/json/nodes/pve-1/lxc/101/rrddata?timeframe=day&cf=AVERAGE',
+    ])
+  })
+
+  it.each([99, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])('rejects invalid guest VMID %s', (vmid) => {
+    const client = new ProxmoxClient(credentials, fetch, 8_000, allowedCidrs)
+    expect(() => client.getGuestRrdData('pve-1', 'qemu', vmid, 'hour')).toThrow('Identifiant de machine')
+  })
+
   it('transforms authentication failures into explicit errors', async () => {
     const request = vi.fn<typeof fetch>().mockResolvedValue(new Response('', { status: 401 }))
     const client = new ProxmoxClient(credentials, request, 8_000, allowedCidrs)
