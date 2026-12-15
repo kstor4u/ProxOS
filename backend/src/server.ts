@@ -20,7 +20,7 @@ io.engine.use(sessionMiddleware)
 // Authenticate every Socket.IO namespace connection before it is accepted.
 io.use(async (socket, next) => {
   const request = socket.request as typeof socket.request & {
-    session?: { userId?: string }
+    session?: { userId?: string; sessionVersion?: number }
   }
   const userId = getSocketUserId(request.session)
   if (!userId) {
@@ -29,11 +29,16 @@ io.use(async (socket, next) => {
   }
 
   try {
-    if (!await hasActiveSocketUser(userId, (id) => User.exists({ _id: id }))) {
+    const sessionVersion = request.session?.sessionVersion ?? 0
+    if (!await hasActiveSocketUser(userId, sessionVersion, async (id) => {
+      const user = await User.findById(id).select('sessionVersion').lean().exec()
+      return user ? { sessionVersion: user.sessionVersion } : null
+    })) {
       next(new Error('Session invalide.'))
       return
     }
     socket.data.userId = userId
+    socket.data.sessionVersion = sessionVersion
     next()
   } catch {
     next(new Error('Authentification indisponible.'))
@@ -42,11 +47,15 @@ io.use(async (socket, next) => {
 
 io.on('connection', (socket) => {
   const userId = socket.data.userId as string
-  // Re-check account existence before processing every client event. This revokes
-  // already-open sockets after an account is deleted.
+  const sessionVersion = socket.data.sessionVersion as number
+  // Re-check account and session version before every client event. This revokes
+  // already-open sockets after account deletion or a role change.
   socket.use(async (_packet, next) => {
     try {
-      if (!await hasActiveSocketUser(userId, (id) => User.exists({ _id: id }))) {
+      if (!await hasActiveSocketUser(userId, sessionVersion, async (id) => {
+        const user = await User.findById(id).select('sessionVersion').lean().exec()
+        return user ? { sessionVersion: user.sessionVersion } : null
+      })) {
         socket.disconnect(true)
         next(new Error('Session invalide.'))
         return
