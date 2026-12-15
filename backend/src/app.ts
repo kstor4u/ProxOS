@@ -28,6 +28,7 @@ export const sessionMiddleware = session({
     path: '/',
   },
 })
+app.use(sessionMiddleware)
 
 // Reject cross-origin state-changing browser requests. SameSite cookies provide an additional layer.
 app.use((req, res, next) => {
