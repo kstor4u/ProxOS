@@ -157,7 +157,7 @@ describe('ProxmoxClient', () => {
     const client = new ProxmoxClient(credentials, fetch, 8_000, allowedCidrs)
     expect(() => client.getTaskStatus('pve-1', 'not-an-upid')).toThrow('Identifiant de tâche')
     expect(() => client.getTaskLog('pve-1', 'UPID:pve-1:abc', 0, 501)).toThrow('journal')
-    expect(() => client.getTaskLog('bad/node', 'UPID:pve-1:abc')).toThrow('Pagination')
+    expect(() => client.getTaskLog('bad/node', 'UPID:pve-1:abc')).toThrow('journal')
   })
 
   it('transforms authentication failures into explicit errors', async () => {
