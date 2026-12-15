@@ -142,6 +142,49 @@ async function showNode(chatId: number, user: TelegramUser, serverId: string, no
   await sendMessage(chatId, nodeName + '\\nCPU : ' + cpu + '\\nRAM : ' + ram + ' (' + used + ' / ' + total + ')' + '\\nUptime : ' + uptime)
 }
 
+async function showGuest(chatId: number, user: TelegramUser, serverId: string, nodeName: string, type: string, rawVmid: string) {
+  if (!/^[A-Za-z0-9._-]{1,64}$/.test(nodeName) || (type !== 'qemu' && type !== 'lxc') || !/^[0-9]{1,10}$/.test(rawVmid)) {
+    throw new Error('Paramètres de machine invalides. Syntaxe : /guest SERVER_ID NODE qemu|lxc VMID')
+  }
+  const vmid = Number(rawVmid)
+  if (!Number.isSafeInteger(vmid) || vmid < 100) throw new Error('Identifiant de machine invalide.')
+  const { client } = await loadClient(serverId, String(user._id))
+  const nodes = await client.getNodes()
+  if (!nodes.some((node) => node.node === nodeName)) {
+    await sendMessage(chatId, 'Nœud Proxmox introuvable.')
+    return
+  }
+  const guests = type === 'qemu' ? await client.getNodeQemu(nodeName) : await client.getNodeLxc(nodeName)
+  const guest = guests.find((item) => item.vmid === vmid)
+  if (!guest) {
+    await sendMessage(chatId, 'VM/CT introuvable sur ce nœud.')
+    return
+  }
+  const formatBytes = (value: number | undefined) =>
+    typeof value === 'number' && Number.isFinite(value) && value >= 0
+      ? (value / 1024 ** 3).toFixed(1) + ' Gio'
+      : 'indisponible'
+  const memory = typeof guest.mem === 'number' && typeof guest.maxmem === 'number' && guest.maxmem > 0
+    ? Math.min(100, Math.round(guest.mem / guest.maxmem * 100)) + '%'
+    : 'indisponible'
+  const disk = typeof guest.disk === 'number' && typeof guest.maxdisk === 'number' && guest.maxdisk > 0
+    ? Math.min(100, Math.round(guest.disk / guest.maxdisk * 100)) + '%'
+    : 'indisponible'
+  const cpu = typeof guest.cpu === 'number' && Number.isFinite(guest.cpu)
+    ? Math.round(guest.cpu * 100) + '%'
+    : 'indisponible'
+  const uptime = typeof guest.uptime === 'number' && Number.isFinite(guest.uptime) && guest.uptime >= 0
+    ? Math.floor(guest.uptime / 86400) + ' j ' + Math.floor(guest.uptime % 86400 / 3600) + ' h'
+    : 'indisponible'
+  await sendMessage(chatId,
+    (guest.name ?? 'VM/CT') + ' · ' + type.toUpperCase() + ' ' + vmid + '\n' +
+    'Nœud : ' + nodeName + '\nÉtat : ' + guest.status + '\nCPU : ' + cpu + '\n' +
+    'RAM : ' + memory + ' (' + formatBytes(guest.mem) + ' / ' + formatBytes(guest.maxmem) + ')\n' +
+    'Disque : ' + disk + ' (' + formatBytes(guest.disk) + ' / ' + formatBytes(guest.maxdisk) + ')\n' +
+    'Uptime : ' + uptime,
+  )
+}
+
 async function listStorage(chatId: number, user: TelegramUser, serverId: string) {
   const { client } = await loadClient(serverId, String(user._id))
   const nodes = await client.getNodes()
