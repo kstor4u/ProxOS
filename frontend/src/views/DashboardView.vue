@@ -36,7 +36,7 @@ const guestConfig=ref<Record<string,string|number|boolean>>({}),guestConfigError
 const configEditorOpen=ref(false),configSaving=ref(false),configSaveError=ref(''),configSaveMessage=ref('')
 const configForm=ref({name:'',cores:2,memory:2048,onboot:false})
 const networkEditorOpen=ref(false),networkSaving=ref(false),networkSaveError=ref(''),networkSaveMessage=ref('')
-const networkForm=ref({bridge:'',firewall:false,vlanTag:''})
+const networkForm=ref({interfaceName:'net0',bridge:'',firewall:false,vlanTag:''}),networkInterfaces=ref<string[]>([])
 const diskResizeOpen=ref(false),diskResizeSaving=ref(false),diskResizeError=ref(''),diskResizeMessage=ref('')
 const diskResizeForm=ref({disk:'',increaseGb:10})
 const timeframe=ref<'hour'|'day'|'week'|'month'|'year'>('hour')
@@ -303,25 +303,32 @@ async function saveGuestConfig(){
 }
 function openGuestNetworkEditor(){
  if(!selectedGuest.value||selectedGuest.value.guest.status!=='stopped'||auth.user?.role!=='admin')return
- const raw=String(guestConfig.value.net0??'')
+ networkSaveError.value='';networkSaveMessage.value=''
+ networkInterfaces.value=Object.keys(guestConfig.value).filter(key=>/^net(?:[0-9]|[12][0-9]|3[01])$/.test(key)&&typeof guestConfig.value[key]==='string').sort((a,b)=>Number(a.slice(3))-Number(b.slice(3)))
+ if(!networkInterfaces.value.length){networkSaveError.value='Aucune interface réseau modifiable n’a été trouvée.';return}
+ networkForm.value={interfaceName:networkInterfaces.value[0]!,bridge:'',firewall:false,vlanTag:''}
+ loadNetworkInterface()
+ networkEditorOpen.value=true
+}
+function loadNetworkInterface(){
+ const raw=guestConfig.value[networkForm.value.interfaceName]
+ if(typeof raw!=='string')return
  const options=raw.split(',').slice(1)
  const value=(key:string)=>options.find(option=>option.startsWith(key+'='))?.slice(key.length+1)??''
- networkSaveError.value='';networkSaveMessage.value=''
- networkForm.value={bridge:value('bridge'),firewall:value('firewall')==='1',vlanTag:value('tag')}
- networkEditorOpen.value=true
+ networkForm.value={...networkForm.value,bridge:value('bridge'),firewall:value('firewall')==='1',vlanTag:value('tag')}
 }
 async function saveGuestNetwork(){
  const guest=selectedGuest.value,serverId=selectedServer.value
  if(!guest||!serverId||auth.user?.role!=='admin'||networkSaving.value)return
  const f=networkForm.value
- if(!/^[A-Za-z0-9_.-]{1,64}$/.test(f.bridge)|| (f.vlanTag!==''&&(!/^\\d+$/.test(f.vlanTag)||Number(f.vlanTag)<1||Number(f.vlanTag)>4094))){
+ if(!networkInterfaces.value.includes(f.interfaceName)||!/^[A-Za-z0-9_.-]{1,64}$/.test(f.bridge)|| (f.vlanTag!==''&&(!/^[0-9]+$/.test(f.vlanTag)||Number(f.vlanTag)<1||Number(f.vlanTag)>4094))){
   networkSaveError.value='Bridge invalide ou VLAN hors plage (1 à 4094).';return
  }
- if(!window.confirm('Appliquer le bridge '+f.bridge+', le pare-feu '+(f.firewall?'activé':'désactivé')+' et le VLAN '+(f.vlanTag||'non défini')+' ? La machine doit rester arrêtée.'))return
+ if(!window.confirm('Appliquer ces paramètres à '+f.interfaceName+' : bridge '+f.bridge+', pare-feu '+(f.firewall?'activé':'désactivé')+' et VLAN '+(f.vlanTag||'non défini')+' ? La machine doit rester arrêtée.'))return
  networkSaving.value=true;networkSaveError.value='';networkSaveMessage.value=''
  try{
-  await api.put('/proxmox/servers/'+serverId+'/guests/'+encodeURIComponent(guest.node)+'/'+guest.type+'/'+guest.guest.vmid+'/network',{bridge:f.bridge,firewall:f.firewall,vlanTag:f.vlanTag===''?null:Number(f.vlanTag)})
-  networkEditorOpen.value=false;networkSaveMessage.value='Configuration réseau mise à jour et journalisée.'
+  await api.put('/proxmox/servers/'+serverId+'/guests/'+encodeURIComponent(guest.node)+'/'+guest.type+'/'+guest.guest.vmid+'/network',{interfaceName:f.interfaceName,bridge:f.bridge,firewall:f.firewall,vlanTag:f.vlanTag===''?null:Number(f.vlanTag)})
+  networkEditorOpen.value=false;networkSaveMessage.value='Configuration de '+f.interfaceName+' mise à jour et journalisée.'
   await loadGuestConfig()
  }catch(e){networkSaveError.value=apiError(e,'Modification de la configuration réseau impossible.')}
  finally{networkSaving.value=false}
@@ -496,10 +503,11 @@ onUnmounted(()=>{if(refreshTimer)clearInterval(refreshTimer);if(overviewRefreshT
   </form>
  </div>
  <section v-if="auth.user?.role==='admin'&&selectedGuest.guest.status==='stopped'" class="snapshot-panel">
-  <div class="section-heading"><div><p class="eyebrow">RÉSEAU</p><h3>Interface réseau principale</h3></div><button class="text-button" :disabled="guestConfigLoading||networkSaving||!guestConfig.net0" @click="openGuestNetworkEditor">Configurer net0</button></div>
-  <p class="muted">Le bridge, le pare-feu et le VLAN sont modifiables. Le modèle de carte et l’adresse MAC sont préservés.</p>
+  <div class="section-heading"><div><p class="eyebrow">RÉSEAU</p><h3>Interfaces réseau</h3></div><button class="text-button" :disabled="guestConfigLoading||networkSaving||!Object.keys(guestConfig).some(key=>/^net(?:[0-9]|[12][0-9]|3[01])$/.test(key))" @click="openGuestNetworkEditor">Configurer une interface</button></div>
+  <p class="muted">Le bridge, le pare-feu et le VLAN d’une interface existante sont modifiables. Le modèle de carte, l’adresse MAC et les autres options sont préservés.</p>
   <div v-if="networkEditorOpen" class="panel provisioning-panel">
    <form class="provisioning-form" @submit.prevent="saveGuestNetwork">
+    <label>Interface<select v-model="networkForm.interfaceName" @change="loadNetworkInterface"><option v-for="networkInterface in networkInterfaces" :key="networkInterface" :value="networkInterface">{{networkInterface}}</option></select></label>
     <label>Bridge<input v-model.trim="networkForm.bridge" required maxlength="64" pattern="[A-Za-z0-9_.-]{1,64}" placeholder="vmbr0"></label>
     <label class="toggle-label"><input v-model="networkForm.firewall" type="checkbox"> Pare-feu activé</label>
     <label>Tag VLAN (facultatif)<input v-model="networkForm.vlanTag" type="number" min="1" max="4094" step="1" placeholder="Aucun"></label>

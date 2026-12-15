@@ -66,7 +66,9 @@ These controls are on-demand, not a scheduler or retention manager. Configure an
 
 Administrators can create a basic QEMU VM or unprivileged LXC container from the dashboard. The wizard loads active node storages, available LXC templates and ISO images from Proxmox, then submits only a small allowlisted configuration: CPU, memory, disk size, storage, optional QEMU install ISO, bridge, and guest identity. New guests are created stopped; VM IDs are checked across all cluster nodes before submission. No guest password is collected or persisted. Install LXC templates on a template-capable Proxmox storage before creating containers. The Proxmox API token needs the relevant VM/CT allocation, storage allocation/content-read, and network permissions.
 
-This initial provisioning workflow does not yet install an operating system into QEMU VMs, manage cloud-init, configure advanced hardware, or provide post-creation editing. QEMU VMs can optionally boot from a selected ISO (the ISO is attached as a virtual CD-ROM and prioritized in the boot order); without an ISO, they have an empty virtual disk and must be installed/configured separately.
+This initial provisioning workflow does not yet install an operating system into QEMU VMs, manage cloud-init, or configure advanced hardware. QEMU VMs can optionally boot from a selected ISO (the ISO is attached as a virtual CD-ROM and prioritized in the boot order); without an ISO, they have an empty virtual disk and must be installed/configured separately.
+
+Administrators can edit the bridge, firewall flag and optional VLAN tag of an existing VM/CT network interface from its detail view. Only interfaces already present in the Proxmox configuration are offered; the guest must be stopped. The API validates the interface name and values, changes only those fields on that interface, and records the operation in the audit log. Creating/removing interfaces and advanced network options are not supported.
 
 ## Optional Telegram bot
 

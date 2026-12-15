@@ -413,6 +413,7 @@ proxmoxRouter.put('/servers/:id/guests/:node/:type/:vmid/network', requireAdmin,
     res.status(400).json({ error: 'Identifiant de machine invalide.' }); return
   }
   const parsed = z.object({
+    interfaceName: z.string().regex(/^net(?:[0-9]|[12][0-9]|3[01])$/).default('net0'),
     bridge: z.string().regex(/^[A-Za-z0-9_.-]{1,64}$/),
     firewall: z.boolean(),
     vlanTag: z.number().int().min(1).max(4094).nullable().optional(),
@@ -435,7 +436,7 @@ proxmoxRouter.put('/servers/:id/guests/:node/:type/:vmid/network', requireAdmin,
     await recordAuditEvent(req, {
       action: 'proxmox.guest.config.update', targetType: 'guest', targetId: req.params.vmid,
       targetLabel: req.params.node + '/' + type + '/' + req.params.vmid,
-      details: { serverId: String(connection._id), fields: 'net0.bridge,net0.firewall,net0.tag' },
+      details: { serverId: String(connection._id), fields: parsed.data.interfaceName + '.bridge,' + parsed.data.interfaceName + '.firewall,' + parsed.data.interfaceName + '.tag' },
     })
     res.status(200).json({ updated: true })
   } catch (error) {

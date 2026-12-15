@@ -18,6 +18,7 @@ This project manages virtualization infrastructure. The MVP includes the control
 - [x] Audit events for successful logins/logouts, user administration, and Proxmox server operations
 - [x] Explicit confirmation for destructive or disruptive guest actions in the frontend
 - [x] VM/CT provisioning is administrator-only, validates node/storage/template selections, creates guests stopped, and records task/audit events
+- [x] VM/CT network edits are administrator-only, limited to an existing interface on a stopped guest, strictly validated, and audited
 - [ ] Backups and tested recovery procedure
 - [ ] Production container and network hardening
 
