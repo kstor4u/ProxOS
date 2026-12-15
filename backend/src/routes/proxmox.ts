@@ -1,9 +1,11 @@
 import { Router } from 'express'
 import { z } from 'zod'
 import { env } from '../config/env.js'
+import { requireAuth } from '../middleware/require-auth.js'
 import { ProxmoxApiError, ProxmoxClient } from '../services/proxmox/client.js'
 
 export const proxmoxRouter = Router()
+proxmoxRouter.use(requireAuth)
 
 const testConnectionSchema = z.object({
   baseUrl: z.string().url().max(512),
@@ -13,9 +15,8 @@ const testConnectionSchema = z.object({
 }).strict()
 
 proxmoxRouter.post('/test-connection', async (req, res) => {
-  // This route is intentionally opt-in until ProxOS user authentication exists.
   if (!env.PROXMOX_TEST_ENDPOINT_ENABLED) {
-    res.status(404).json({ error: 'Endpoint indisponible : authentification ProxOS requise.' })
+    res.status(404).json({ error: 'Test de connexion désactivé dans la configuration.' })
     return
   }
 
