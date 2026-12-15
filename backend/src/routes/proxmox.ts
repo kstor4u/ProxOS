@@ -95,6 +95,29 @@ proxmoxRouter.delete('/servers/:id', requireAdmin, asyncHandler(async (req, res)
   res.status(204).end()
 }))
 
+
+proxmoxRouter.get('/servers/:id/resources', asyncHandler(async (req, res) => {
+  if (!isValidObjectId(req.params.id)) { res.status(400).json({ error: 'Identifiant invalide.' }); return }
+  const connection = await ServerConnection.findOne({ _id: req.params.id, ownerId: req.session.userId }).select('+encryptedTokenSecret +encryptionIv +encryptionAuthTag')
+  if (!connection) { res.status(404).json({ error: 'Serveur introuvable.' }); return }
+  try {
+    const tokenSecret = decryptSecret({ ciphertext: connection.encryptedTokenSecret, iv: connection.encryptionIv, authTag: connection.encryptionAuthTag })
+    const client = new ProxmoxClient({ baseUrl: connection.baseUrl, username: connection.username, tokenId: connection.tokenId, tokenSecret }, fetch, 8_000, env.PROXMOX_ALLOWED_CIDRS)
+    const nodes = await client.getNodes()
+    const resources = await Promise.all(nodes.map(async (node) => {
+      if (!/^[A-Za-z0-9._-]{1,64}$/.test(node.node)) throw new ProxmoxApiError('Proxmox a renvoyé un nom de nœud invalide.')
+      const [details, qemu, lxc] = await Promise.all([client.getNodeStatus(node.node), client.getNodeQemu(node.node), client.getNodeLxc(node.node)])
+      return { ...node, details, qemu, lxc }
+    }))
+    connection.lastCheckedAt = new Date(); connection.lastStatus = 'online'; await connection.save()
+    res.setHeader('Cache-Control', 'no-store'); res.json({ resources, fetchedAt: new Date().toISOString() })
+  } catch (error) {
+    connection.lastCheckedAt = new Date(); connection.lastStatus = 'offline'; await connection.save()
+    const message = error instanceof ProxmoxApiError ? error.message : 'Impossible de récupérer les ressources Proxmox.'
+    res.status(502).json({ error: message })
+  }
+}))
+
 proxmoxRouter.post('/servers/:id/test', requireAdmin, asyncHandler(async (req, res) => {
   if (!env.PROXMOX_TEST_ENDPOINT_ENABLED) {
     res.status(404).json({ error: 'Test de connexion désactivé dans la configuration.' })
