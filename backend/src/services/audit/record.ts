@@ -1,6 +1,6 @@
 import type { Request } from 'express'
-import { AuditLog, type AuditAction } from '../models/AuditLog.js'
-import { User } from '../models/User.js'
+import { AuditLog, type AuditAction } from '../../models/AuditLog.js'
+import { User } from '../../models/User.js'
 
 interface AuditEvent {
   action: AuditAction
