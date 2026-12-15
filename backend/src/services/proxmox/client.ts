@@ -186,7 +186,7 @@ export class ProxmoxClient {
     const allowed = guestType === 'qemu' ? /^(scsi|sata|virtio|ide)\d+$/ : /^(rootfs|mp\d+)$/
     const current = currentConfig[disk]
     if (!allowed.test(disk) || typeof current !== 'string' || current.length > 2048 ||
-      /(?:^|,)media=cdrom(?:,|$)/.test(current) || !/(?:^|,)size=\d+(?:\\.\d+)?[KMGTP]?(?:i?B)?(?:,|$)/i.test(current) ||
+      /(?:^|,)media=cdrom(?:,|$)/.test(current) || !/(?:^|,)size=\d+(?:\.\d+)?[KMGTP]?(?:i?B)?(?:,|$)/i.test(current) ||
       !Number.isSafeInteger(increaseGb) || increaseGb < 1 || increaseGb > 2048) {
       throw new ProxmoxApiError('Disque existant ou augmentation de capacité invalide.')
     }
