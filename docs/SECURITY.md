@@ -7,7 +7,7 @@ This project manages virtualization infrastructure. The MVP includes the control
 - [x] Minimal setup-status endpoint with no-store response; bootstrap UI shown only before first account creation and when explicitly enabled
 - [x] Database-backed administrator authorization for user management and Proxmox mutations
 - [x] Socket.IO session authentication, strict frontend Origin check, per-user rooms, and per-event account/session-version checks
-- [ ] Role-based authorization for every sensitive endpoint
+- [x] Role-based authorization review for every sensitive HTTP endpoint (see authorization matrix below)
 - [x] CSRF protection for cookie-based sessions: exact `Origin`, required `X-ProxOS-Request: 1` custom header, and rejection of `Sec-Fetch-Site: cross-site`
 - [x] Strict CORS allowlist for the configured `FRONTEND_ORIGIN`
 - [x] Proxmox target allowlist: IPv4 literals, explicit CIDRs, port 8006, reserved-range rejection, and no DNS resolution
@@ -20,11 +20,35 @@ This project manages virtualization infrastructure. The MVP includes the control
 - [ ] Backups and tested recovery procedure
 - [ ] Production container and network hardening
 
+## HTTP authorization matrix
+
+The route review covers all registered routers:
+
+| Router / endpoints | Access policy |
+| --- | --- |
+| `GET /api/health` | Public; returns only service health and timestamp |
+| `GET /api/auth/setup-status` | Public; returns only whether setup is required and whether bootstrap is enabled |
+| `POST /api/auth/bootstrap` | Rate-limited; additionally requires bootstrap to be enabled and no existing account |
+| `POST /api/auth/login` | Rate-limited; creates a session only after password verification |
+| `GET /api/auth/me`, `POST /api/auth/logout` | Authenticated session |
+| `/api/users/*` | Administrator for every endpoint |
+| `/api/audit/*` | Administrator for every endpoint |
+| `/api/proxmox/*` | Authenticated session for reads; every server/guest mutation and connection-test endpoint additionally requires administrator |
+| Proxmox server, task, guest configuration and metrics reads | Scoped to the authenticated user's owned server/task records |
+
+The Proxmox router applies authentication at router level. Server creation/deletion, guest start/shutdown/reboot, and both connection-test routes add the administrator middleware. User and audit routers apply administrator authorization to the whole router. Ownership filters are applied to server and task lookups, including task status and log retrieval.
+
+This is a code-level route and middleware review, not a substitute for integration tests against a disposable Proxmox environment or an independent security assessment. Re-run the review whenever routes or middleware are added.
+
 ## Session lifecycle
 
 The browser session cookie is HttpOnly, SameSite=Strict, and Secure in production. Its rolling lifetime defaults to 24 hours and cannot be configured above seven days. The MongoDB session store uses the same TTL and the native TTL index cleanup mechanism.
 
 Every authenticated session stores the account's `sessionVersion`. Changing a user's role increments that value, invalidating all of the user's previous sessions on their next API request. Socket.IO connections compare the same value before accepting each client event and disconnect when it no longer matches. Deleting an account invalidates its sessions through the account-existence check. Existing sessions without the field are treated as version zero for compatibility; they are invalidated after the account's version is incremented.
+
+## Authentication protections
+
+Login and bootstrap attempts share a per-process rate limit. Login also performs an Argon2id verification against a dummy hash when the supplied email does not match an account, reducing the timing difference that could otherwise disclose account existence. This is a mitigation rather than a guarantee of constant-time behavior; deployments with multiple backend replicas should use a shared rate-limit store.
 
 ## Browser request protection
 

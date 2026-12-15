@@ -18,7 +18,7 @@
 - [x] Backend/frontend automated tests and GitHub Actions CI
 - [x] Atomic protection against concurrent last-administrator demotion/deletion
 - [x] CSRF protection for cookie-authenticated browser mutations (Origin, custom header and Fetch Metadata)
-- [ ] Role-based authorization review for every sensitive endpoint
+- [x] Role-based authorization review for every sensitive endpoint
 - [ ] End-to-end tests against a disposable Proxmox environment
 - [ ] Production TLS termination, firewall policy, automated backups and tested recovery
 - [ ] Security review and operational sign-off
