@@ -297,4 +297,48 @@ export class ProxmoxClient {
     return this.get<ProxmoxRrdSample[]>('/nodes/' + encodeURIComponent(node) + '/' + guestType + '/' + vmid + '/rrddata?' + query.toString())
   }
 
+
+  getStorageContent(node: string, storage: string, content: 'iso' | 'vztmpl'): Promise<Array<{ volid: string; format?: string; size?: number }>> {
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(node) || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(storage) || !['iso', 'vztmpl'].includes(content)) {
+      throw new ProxmoxApiError('Paramètres de stockage Proxmox invalides.')
+    }
+    const query = new URLSearchParams({ content })
+    return this.get<Array<{ volid: string; format?: string; size?: number }>>('/nodes/' + encodeURIComponent(node) + '/storage/' + encodeURIComponent(storage) + '/content?' + query.toString())
+  }
+
+  createQemu(node: string, config: { vmid: number; name: string; cores: number; memory: number; diskStorage: string; diskSizeGb: number; bridge: string }): Promise<string> {
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(node) || !Number.isSafeInteger(config.vmid) || config.vmid < 100 ||
+      !/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/.test(config.name) || !Number.isSafeInteger(config.cores) || config.cores < 1 || config.cores > 64 ||
+      !Number.isSafeInteger(config.memory) || config.memory < 512 || config.memory > 1048576 ||
+      !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(config.diskStorage) || !Number.isSafeInteger(config.diskSizeGb) || config.diskSizeGb < 8 || config.diskSizeGb > 4096 ||
+      !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(config.bridge)) {
+      throw new ProxmoxApiError('Paramètres de création de VM invalides.')
+    }
+    const form = new URLSearchParams({
+      vmid: String(config.vmid), name: config.name, cores: String(config.cores), sockets: '1',
+      memory: String(config.memory), ostype: 'l26', scsihw: 'virtio-scsi-pci',
+      scsi0: config.diskStorage + ':' + config.diskSizeGb, net0: 'virtio,bridge=' + config.bridge,
+      agent: '1', onboot: '0',
+    })
+    return this.post<string>('/nodes/' + encodeURIComponent(node) + '/qemu', form)
+  }
+
+  createLxc(node: string, config: { vmid: number; hostname: string; cores: number; memory: number; template: string; rootfsStorage: string; diskSizeGb: number; bridge: string }): Promise<string> {
+    const templateMatch = /^([A-Za-z0-9][A-Za-z0-9._-]{0,63}):vztmpl\/[A-Za-z0-9._+/-]{1,220}\.tar\.(?:gz|zst|xz)$/.exec(config.template)
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(node) || !Number.isSafeInteger(config.vmid) || config.vmid < 100 ||
+      !/^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/.test(config.hostname) || !Number.isSafeInteger(config.cores) || config.cores < 1 || config.cores > 64 ||
+      !Number.isSafeInteger(config.memory) || config.memory < 256 || config.memory > 1048576 || !templateMatch ||
+      !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(config.rootfsStorage) || !Number.isSafeInteger(config.diskSizeGb) || config.diskSizeGb < 2 || config.diskSizeGb > 4096 ||
+      !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(config.bridge)) {
+      throw new ProxmoxApiError('Paramètres de création de conteneur invalides.')
+    }
+    const form = new URLSearchParams({
+      vmid: String(config.vmid), hostname: config.hostname, cores: String(config.cores), memory: String(config.memory),
+      ostemplate: config.template, rootfs: config.rootfsStorage + ':' + config.diskSizeGb,
+      net0: 'name=eth0,bridge=' + config.bridge + ',ip=dhcp', unprivileged: '1', start: '0',
+      onboot: '0',
+    })
+    return this.post<string>('/nodes/' + encodeURIComponent(node) + '/lxc', form)
+  }
+
 }
