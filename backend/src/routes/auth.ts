@@ -45,8 +45,6 @@ authRouter.post('/bootstrap', authLimiter, asyncHandler(async (req, res) => {
   }
 
   try {
-    // Ensure the unique partial index exists before accepting a bootstrap request.
-    // The index, not this preliminary read, is what makes concurrent requests safe.
     await User.init()
     const existing = await User.findOne().select('_id').lean()
     if (existing) {
@@ -63,10 +61,10 @@ authRouter.post('/bootstrap', authLimiter, asyncHandler(async (req, res) => {
     })
     await new Promise<void>((resolve, reject) => req.session.regenerate((error) => error ? reject(error) : resolve()))
     req.session.userId = user.id
+    req.session.sessionVersion = user.sessionVersion
     await recordAuditEvent(req, { action: 'auth.login', targetType: 'session', targetId: user.id, targetLabel: user.email, details: { method: 'bootstrap' } })
     res.status(201).json({ user: { id: user.id, email: user.email, role: user.role } })
   } catch (error) {
-    // The unique partial index allows only one initial admin, even across app instances.
     if (error && typeof error === 'object' && 'code' in error && error.code === 11000) {
       res.status(409).json({ error: 'Un compte existe déjà ou cet email est déjà utilisé.' })
       return
@@ -92,6 +90,7 @@ authRouter.post('/login', authLimiter, asyncHandler(async (req, res) => {
 
     await new Promise<void>((resolve, reject) => req.session.regenerate((error) => error ? reject(error) : resolve()))
     req.session.userId = user.id
+    req.session.sessionVersion = user.sessionVersion
     await recordAuditEvent(req, { action: 'auth.login', targetType: 'session', targetId: user.id, targetLabel: user.email, details: { method: 'password' } })
     res.json({ user: { id: user.id, email: user.email, role: user.role } })
   } catch {
