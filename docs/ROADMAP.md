@@ -26,7 +26,7 @@
 ## Later
 
 - [x] Multi-server resource overview with owner-scoped access and partial-failure handling
-- [ ] Notifications and configurable alerts
+- [ ] Notifications and configurable alerts (Telegram storage thresholds are configurable; node, task and additional notification channels remain outstanding)
 - [x] Proxmox VM/CT creation from validated storage/templates, optional QEMU ISO boot, cluster-wide ID checks, task tracking and audit
 - [x] Proxmox VM/CT backup inventory, creation and restore to a new VM/CT ID
 - [x] Proxmox VM/CT snapshot listing, creation, deletion and rollback API with admin authorization, task tracking and audit trail

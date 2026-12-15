@@ -85,11 +85,15 @@ Commands:
 - `/servers` — list servers owned by the mapped ProxOS account.
 - `/status SERVER_ID` — Proxmox version and node status.
 - `/vms SERVER_ID` — QEMU/LXC inventory.
+- `/alerts on|off` — enable or disable storage alerts for the mapped account's servers.
+- `/alerts thresholds` — show current thresholds; `/alerts thresholds 75 90` sets warning and critical percentages.
 - `/tasks SERVER_ID` — recent ProxOS-tracked tasks.
 - `/startvm SERVER_ID NODE qemu|lxc VMID`, `/shutdownvm ...`, `/rebootvm ...` — administrator-only actions.
 - `/confirm CODE` — confirm a pending action within 60 seconds; `/cancel CODE` cancels it.
 
 The confirmation code is bound to the Telegram ID and ProxOS account that requested the action. Successful actions are added to task history and the audit log. Restrict outbound network access to the required Proxmox management ranges and `api.telegram.org`.
+
+Storage alert thresholds are stored per ProxOS account and apply to all servers owned by that account. The warning threshold must be an integer from 1 to 99 and the critical threshold must be greater than the warning threshold and at most 100. New subscriptions keep the existing defaults of 80% and 90%; setting thresholds does not enable alerts.
 
 ## Operations
 
