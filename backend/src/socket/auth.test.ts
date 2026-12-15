@@ -20,14 +20,20 @@ describe('getSocketUserId', () => {
   })
 })
 
-
-
 describe('hasActiveSocketUser', () => {
-  it('accepts an existing account', async () => {
-    await expect(hasActiveSocketUser('user-123', async () => ({ _id: 'user-123' }))).resolves.toBe(true)
+  it('accepts an existing account with the same session version', async () => {
+    await expect(hasActiveSocketUser('user-123', 2, async () => ({ sessionVersion: 2 }))).resolves.toBe(true)
   })
 
   it('rejects a deleted account', async () => {
-    await expect(hasActiveSocketUser('user-123', async () => null)).resolves.toBe(false)
+    await expect(hasActiveSocketUser('user-123', 0, async () => null)).resolves.toBe(false)
+  })
+
+  it('rejects a session invalidated by a role change', async () => {
+    await expect(hasActiveSocketUser('user-123', 1, async () => ({ sessionVersion: 2 }))).resolves.toBe(false)
+  })
+
+  it('supports legacy sessions as version zero', async () => {
+    await expect(hasActiveSocketUser('user-123', 0, async () => ({}))).resolves.toBe(true)
   })
 })
