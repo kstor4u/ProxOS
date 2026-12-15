@@ -6,6 +6,8 @@ const ROOT_PATH = '/org/freedesktop/NetworkManager'
 const DEVICE_IFACE = 'org.freedesktop.NetworkManager.Device'
 const IP4_IFACE = 'org.freedesktop.NetworkManager.IP4Config'
 const IP6_IFACE = 'org.freedesktop.NetworkManager.IP6Config'
+const MAX_SNAPSHOT_BYTES = 48 * 1024
+const MAX_READ_DURATION_MS = 5_000
 
 export type HostNetworkState = 'unknown' | 'asleep' | 'disconnected' | 'connecting' | 'connected-local' | 'connected-site' | 'connected-global'
 export type HostConnectivity = 'unknown' | 'none' | 'portal' | 'limited' | 'full'
@@ -61,7 +63,7 @@ function finiteEnum<T extends string>(value: unknown, names: Record<number, T>):
 }
 
 function safeText(value: unknown, maxLength: number): string | null {
-  return typeof value === 'string' && value.length <= maxLength ? value : null
+  return typeof value === 'string' && value.length <= maxLength && !/[\u0000-\u001f\u007f]/.test(value) ? value : null
 }
 
 function interfaceKind(value: unknown): HostNetworkInterface['kind'] {
@@ -75,7 +77,23 @@ function createSystemBus(): ReadOnlyBus {
 }
 
 function objectPath(value: unknown): string | null {
-  return typeof value === 'string' && objectPathPattern.test(value) ? value : null
+  return typeof value === 'string' && value.length <= 256 && objectPathPattern.test(value) ? value : null
+}
+
+export function boundStatusResponse(status: HostNetworkStatus): HostNetworkStatus {
+  const bounded: HostNetworkStatus = {
+    ...status,
+    networkManager: status.networkManager ? { ...status.networkManager } : undefined,
+    interfaces: status.interfaces.map((item) => ({ ...item, addresses: [...item.addresses] })),
+  }
+  while (Buffer.byteLength(JSON.stringify(bounded), 'utf8') > MAX_SNAPSHOT_BYTES) {
+    const withAddresses = [...bounded.interfaces].reverse().find((item) => item.addresses.length > 0)
+    if (withAddresses) withAddresses.addresses.pop()
+    else if (bounded.interfaces.length > 0) bounded.interfaces.pop()
+    else break
+    bounded.partial = true
+  }
+  return bounded
 }
 
 async function readAddresses(bus: ReadOnlyBus, ipv4Path: unknown, ipv6Path: unknown): Promise<{ addresses: string[]; partial: boolean }> {
@@ -113,6 +131,7 @@ export class NetworkManagerReader {
     private readonly busFactory: BusFactory = createSystemBus,
     private readonly platform: NodeJS.Platform = process.platform,
     private readonly now: () => Date = () => new Date(),
+    private readonly readTimeoutMs = MAX_READ_DURATION_MS,
   ) {}
 
   async readStatus(): Promise<HostNetworkStatus> {
@@ -122,57 +141,76 @@ export class NetworkManagerReader {
     }
 
     let bus: ReadOnlyBus | undefined
+    let timer: NodeJS.Timeout | undefined
+    let busClosed = false
+    const closeBus = async () => {
+      if (!bus || busClosed) return
+      busClosed = true
+      try { await bus.close() } catch { /* Closing an already disconnected D-Bus client is best effort. */ }
+    }
     try {
       bus = this.busFactory()
       bus.connection.on('error', () => undefined)
-      const manager = await bus.getInterface<NetworkManagerRoot & ReadableProperties>(SERVICE, ROOT_PATH, SERVICE)
-      const [version, managerState, connectivity, paths] = await Promise.all([
-        manager.$readProp('Version'), manager.$readProp('State'), manager.$readProp('Connectivity'), manager.GetDevices(),
-      ])
-      if (!Array.isArray(paths) || paths.length > 128) throw new Error('invalid-device-list')
-
-      const interfaces: HostNetworkInterface[] = []
-      let partial = false
-      for (const path of paths) {
-        if (!objectPath(path) || path === '/') { partial = true; continue }
-        try {
-          const device = await bus.getInterface<ReadableProperties>(SERVICE, path, DEVICE_IFACE)
-          const [nameValue, deviceType, deviceState, ipv4Path, ipv6Path] = await Promise.all([
-            device.$readProp('Interface'), device.$readProp('DeviceType'), device.$readProp('State'),
-            device.$readProp('Ip4Config'), device.$readProp('Ip6Config'),
-          ])
-          const name = safeText(nameValue, 64)
-          if (!name || !interfaceNamePattern.test(name)) { partial = true; continue }
-          const addressResult = await readAddresses(bus, ipv4Path, ipv6Path)
-          partial ||= addressResult.partial
-          interfaces.push({
-            name,
-            kind: interfaceKind(deviceType),
-            state: finiteEnum(deviceState, deviceStateNames),
-            addresses: addressResult.addresses,
-          })
-        } catch {
-          // Skip one stale device instead of failing the entire read-only snapshot.
-          partial = true
-        }
-      }
-
-      return {
-        apiVersion: 1,
-        available: true,
-        partial,
-        observedAt,
-        networkManager: {
-          version: safeText(version, 64),
-          state: finiteEnum(managerState, stateNames),
-          connectivity: finiteEnum(connectivity, connectivityNames),
-        },
-        interfaces: interfaces.slice(0, 128),
-      }
+      const read = this.readFromBus(bus, observedAt)
+      const timeout = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          void closeBus()
+          reject(new Error('NetworkManager read timed out.'))
+        }, this.readTimeoutMs)
+      })
+      return await Promise.race([read, timeout])
     } catch {
       return { apiVersion: 1, available: false, partial: false, reason: 'network-manager-unavailable', observedAt, interfaces: [] }
     } finally {
-      if (bus) await Promise.resolve(bus.close()).catch(() => undefined)
+      if (timer) clearTimeout(timer)
+      await closeBus()
     }
+  }
+
+  private async readFromBus(bus: ReadOnlyBus, observedAt: string): Promise<HostNetworkStatus> {
+    const manager = await bus.getInterface<NetworkManagerRoot & ReadableProperties>(SERVICE, ROOT_PATH, SERVICE)
+    const [version, managerState, connectivity, paths] = await Promise.all([
+      manager.$readProp('Version'), manager.$readProp('State'), manager.$readProp('Connectivity'), manager.GetDevices(),
+    ])
+    if (!Array.isArray(paths) || paths.length > 128) throw new Error('invalid-device-list')
+
+    const interfaces: HostNetworkInterface[] = []
+    let partial = false
+    for (const path of paths) {
+      if (!objectPath(path) || path === '/') { partial = true; continue }
+      try {
+        const device = await bus.getInterface<ReadableProperties>(SERVICE, path, DEVICE_IFACE)
+        const [nameValue, deviceType, deviceState, ipv4Path, ipv6Path] = await Promise.all([
+          device.$readProp('Interface'), device.$readProp('DeviceType'), device.$readProp('State'),
+          device.$readProp('Ip4Config'), device.$readProp('Ip6Config'),
+        ])
+        const name = safeText(nameValue, 64)
+        if (!name || !interfaceNamePattern.test(name)) { partial = true; continue }
+        const addressResult = await readAddresses(bus, ipv4Path, ipv6Path)
+        partial ||= addressResult.partial
+        interfaces.push({
+          name,
+          kind: interfaceKind(deviceType),
+          state: finiteEnum(deviceState, deviceStateNames),
+          addresses: addressResult.addresses,
+        })
+      } catch {
+        // Skip one stale device instead of failing the entire read-only snapshot.
+        partial = true
+      }
+    }
+
+    return boundStatusResponse({
+      apiVersion: 1,
+      available: true,
+      partial,
+      observedAt,
+      networkManager: {
+        version: safeText(version, 64),
+        state: finiteEnum(managerState, stateNames),
+        connectivity: finiteEnum(connectivity, connectivityNames),
+      },
+      interfaces: interfaces.slice(0, 128),
+    })
   }
 }

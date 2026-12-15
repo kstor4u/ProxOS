@@ -55,14 +55,18 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now proxos-host-agent.service
 ```
 
-The service creates `/run/proxos-network-agent` and its socket with restrictive owner/group permissions. Keep that group dedicated to the ProxOS backend. Then obtain the numeric group ID and start Compose with the optional overlay:
+systemd creates `/run/proxos-network-agent` as `proxos-net-agent:proxos-net-agent` mode `0750`. The service's `UMask=0007` and explicit socket `chmod(0660)` make the socket owned by `proxos-net-agent:proxos-net-agent`; its group write permission allows Unix-socket connections. Keep this group dedicated to the ProxOS backend. The overlay mounts only this directory read-only and adds its numeric GID to the backend container. This prevents filesystem writes through the mount; it does not prevent connecting to the socket. Docker rootless mode or user-namespace remapping may change effective UID/GID access, so verify these permissions on a disposable Linux VM before enabling the overlay.
+
+Then obtain the numeric group ID and start Compose with the optional overlay:
 
 ```bash
 export PROXOS_NETWORK_AGENT_GID="$(getent group proxos-net-agent | cut -d: -f3)"
 docker compose -f deployment/docker-compose.yml -f deployment/docker-compose.host-network.yml up -d --build
 ```
 
-The overlay grants only the backend a read-only mount of the dedicated runtime directory and the socket group's supplemental GID. It does not mount the D-Bus socket into Docker. Restart the backend after installing/enabling the host service. If the socket is missing, backend health and normal ProxOS functions remain independent; this diagnostic returns unavailable. Do not grant the service or backend elevated capabilities to make diagnostics work.
+The overlay grants only the backend a read-only mount of the dedicated runtime directory and the socket group's supplemental GID. It does not mount the D-Bus socket into Docker. The API checks the current persisted user role on each request; the `GET` status endpoint is safe/read-only and therefore does not require mutation CSRF headers. Restart the backend after installing/enabling the host service. If the socket is missing, backend health and normal ProxOS functions remain independent; this diagnostic returns unavailable. Do not grant the service or backend elevated capabilities to make diagnostics work.
+
+The agent code reads only an explicit NetworkManager property allowlist and has a five-second whole-snapshot timeout and a 48 KiB response bound. This is not a D-Bus sandbox: the service account's actual D-Bus/Polkit rights remain those configured by the host. Review those rights on the supported Linux/NetworkManager matrix before enabling the agent; this first tranche does not install a custom D-Bus or Polkit policy.
 
 This is a read-only first step, not approval for network changes. Wi-Fi scanning/configuration, captive-portal interaction, VPNs and rollback transactions remain separate future work and require their own reviews and tests in a disposable Linux VM.
 

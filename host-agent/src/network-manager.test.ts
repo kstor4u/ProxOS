@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { NetworkManagerReader, type ReadOnlyBus } from './network-manager.js'
+import { boundStatusResponse, NetworkManagerReader, type HostNetworkStatus, type ReadOnlyBus } from './network-manager.js'
 
 function fakeBus(options: { manager?: Record<string, unknown>; paths?: string[]; devices?: Record<string, Record<string, unknown>>; addressConfigs?: Record<string, Record<string, unknown>> } = {}) {
   const manager = options.manager ?? { Version: '1.46.0', State: 70, Connectivity: 4 }
@@ -76,6 +76,19 @@ describe('NetworkManagerReader', () => {
     expect(bus.close).toHaveBeenCalledOnce()
   })
 
+  it('validates every returned text field and rejects overlong object paths', async () => {
+    const { bus } = fakeBus({
+      manager: { Version: '1.46.0\nInjected: value', State: 999, Connectivity: -1 },
+      paths: [`/${'x'.repeat(300)}`],
+    })
+    const status = await new NetworkManagerReader(() => bus, 'linux').readStatus()
+    expect(status).toMatchObject({
+      available: true, partial: true,
+      networkManager: { version: null, state: 'unknown', connectivity: 'unknown' },
+      interfaces: [],
+    })
+  })
+
   it('skips malformed interface names and treats malformed lists as unavailable', async () => {
     const { bus } = fakeBus({
       paths: ['/org/freedesktop/NetworkManager/Devices/1', 'invalid/path'],
@@ -102,5 +115,28 @@ describe('NetworkManagerReader', () => {
     const status = await new NetworkManagerReader(() => bus, 'linux').readStatus()
 
     expect(status).toMatchObject({ available: true, partial: true, interfaces: [{ name: 'eth0', addresses: [] }] })
+  })
+
+  it('closes a stalled D-Bus connection when the whole snapshot deadline expires', async () => {
+    const { bus } = fakeBus()
+    bus.getInterface = vi.fn(() => new Promise(() => undefined)) as typeof bus.getInterface
+    const status = await new NetworkManagerReader(() => bus, 'linux', () => new Date('2026-01-01T00:00:00Z'), 10).readStatus()
+    expect(status).toMatchObject({ available: false, reason: 'network-manager-unavailable', interfaces: [] })
+    expect(bus.close).toHaveBeenCalledOnce()
+  })
+
+  it('bounds the serialized response size and marks truncated results partial', () => {
+    const status: HostNetworkStatus = {
+      apiVersion: 1, available: true, partial: false, observedAt: '2026-01-01T00:00:00.000Z',
+      networkManager: { version: '1.46.0', state: 'connected-global', connectivity: 'full' },
+      interfaces: Array.from({ length: 128 }, (_, index) => ({
+        name: `interface${index}`, kind: 'ethernet', state: 'activated',
+        addresses: Array.from({ length: 32 }, (_unused, addressIndex) => `2001:db8:${index.toString(16)}::${addressIndex.toString(16)}`),
+      })),
+    }
+    const bounded = boundStatusResponse(status)
+    expect(Buffer.byteLength(JSON.stringify(bounded), 'utf8')).toBeLessThanOrEqual(48 * 1024)
+    expect(bounded.partial).toBe(true)
+    expect(status.interfaces[0]?.addresses).toHaveLength(32)
   })
 })

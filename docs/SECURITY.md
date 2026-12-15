@@ -18,7 +18,7 @@ This project manages virtualization infrastructure. The MVP includes the control
 - [x] Audit events for successful logins/logouts, user administration, and Proxmox server operations
 - [x] Explicit confirmation for destructive or disruptive guest actions in the frontend
 - [x] VM/CT provisioning is administrator-only, validates node/storage/template selections, creates guests stopped, and records task/audit events
-- [x] Host network diagnostics are administrator-only and read-only; the optional agent has no capabilities and uses a read-only socket mount
+- [x] Host network diagnostics are administrator-only and read-only; the optional agent has no capabilities and uses a read-only socket mount. The code applies a D-Bus read allowlist, but the service account's host D-Bus/Polkit rights are not yet independently sandboxed and must be validated before enabling the agent.
 - [ ] Backups and tested recovery procedure
 - [ ] Production container and network hardening
 
@@ -35,7 +35,7 @@ The route review covers all registered routers:
 | `GET /api/auth/me`, `POST /api/auth/logout` | Authenticated session |
 | `/api/users/*` | Administrator for every endpoint |
 | `/api/audit/*` | Administrator for every endpoint |
-| `GET /api/host-network/status` | Administrator; reads only the optional local host agent and returns a bounded status response |
+| `GET /api/host-network/status` | Administrator (persisted role rechecked per request); reads only the optional local host agent and returns a bounded status response. As a safe GET it is exempt from mutation CSRF signals. |
 | `/api/proxmox/*` | Authenticated session for reads; every server/guest mutation and connection-test endpoint additionally requires administrator |
 | Proxmox server, task, guest configuration and metrics reads | Scoped to the authenticated user's owned server/task records |
 
