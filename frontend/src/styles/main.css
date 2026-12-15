@@ -93,3 +93,17 @@ p { line-height: 1.6; }
 .audit-pagination{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid #263449;margin-top:12px;padding-top:14px}
 .audit-pagination button:disabled{opacity:.35;cursor:not-allowed}
 @media(max-width:650px){.audit-row{flex-direction:column;gap:8px}.audit-row time{text-align:left}.audit-pagination{font-size:.8rem}}
+
+/* Proxmox resource inventory */
+.resource-inventory{margin-top:24px;padding-top:22px;border-top:1px solid #263449}
+.node-card{margin-top:14px;padding:18px;border:1px solid #263449;border-radius:13px;background:#0d192a}
+.node-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.node-heading strong{font-size:1.05rem}
+.resource-bar{height:7px;margin:14px 0 18px;overflow:hidden;border-radius:99px;background:#263449}
+.resource-bar span{display:block;height:100%;border-radius:99px;background:#3b82f6}
+.guest-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.guest-columns h3{font-size:.9rem;color:#bfdbfe}
+.guest-row{display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid #263449}
+.guest-row:last-child{border-bottom:0}
+.guest-row small{color:#94a3b8;text-align:right}
+@media(max-width:650px){.guest-columns{grid-template-columns:1fr}.node-heading{align-items:flex-start;flex-direction:column}}
