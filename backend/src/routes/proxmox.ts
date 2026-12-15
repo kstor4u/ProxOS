@@ -10,6 +10,7 @@ import { decryptSecret, encryptSecret } from '../services/security/crypto.js'
 import { ProxmoxApiError, ProxmoxClient, type ProxmoxRrdTimeframe, type ProxmoxGuestType } from '../services/proxmox/client.js'
 import { ProxmoxTargetError, validateProxmoxBaseUrl } from '../services/proxmox/target.js'
 import { recordAuditEvent } from '../services/audit/record.js'
+import type { AuditAction } from '../models/AuditLog.js'
 
 export const proxmoxRouter = Router()
 proxmoxRouter.use(requireAuth)
@@ -144,6 +145,11 @@ proxmoxRouter.post('/servers/:id/guests/:node/:type/:vmid/actions', requireAdmin
     .select('+encryptedTokenSecret +encryptionIv +encryptionAuthTag')
   if (!connection) { res.status(404).json({ error: 'Serveur introuvable.' }); return }
   const action = actionResult.data.action
+  const auditAction: AuditAction = ({
+    start: 'proxmox.guest.start',
+    shutdown: 'proxmox.guest.shutdown',
+    reboot: 'proxmox.guest.reboot',
+  } as const)[action]
   const vmid = Number(req.params.vmid)
   try {
     const tokenSecret = decryptSecret({ ciphertext: connection.encryptedTokenSecret, iv: connection.encryptionIv, authTag: connection.encryptionAuthTag })
@@ -153,7 +159,7 @@ proxmoxRouter.post('/servers/:id/guests/:node/:type/:vmid/actions', requireAdmin
       throw new ProxmoxApiError('Proxmox a renvoyé un identifiant de tâche invalide.')
     }
     await recordAuditEvent(req, {
-      action: 'proxmox.guest.' + action,
+      action: auditAction,
       targetType: 'guest',
       targetId: String(vmid),
       targetLabel: req.params.node + '/' + guestTypeResult.data + '/' + vmid,
