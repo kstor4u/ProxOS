@@ -6,6 +6,7 @@ import { asyncHandler } from '../middleware/async-handler.js'
 import { requireAdmin } from '../middleware/require-admin.js'
 import { User } from '../models/User.js'
 import { ServerConnection } from '../models/ServerConnection.js'
+import { ProxmoxTask } from '../models/ProxmoxTask.js'
 import { recordAuditEvent } from '../services/audit/record.js'
 import { withAdminMutationLock } from '../services/security/admin-mutation-lock.js'
 
@@ -139,6 +140,7 @@ usersRouter.delete('/:id', asyncHandler(async (req, res) => {
       }
     }
 
+    await ProxmoxTask.deleteMany({ ownerId: user._id })
     await ServerConnection.deleteMany({ ownerId: user._id })
     await user.deleteOne()
     await recordAuditEvent(req, { action: 'user.delete', targetType: 'user', targetId: String(user._id), targetLabel: user.email, details: { role: user.role } })
