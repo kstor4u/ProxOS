@@ -131,3 +131,8 @@ p { line-height: 1.6; }
 .guest-row[role="button"]:hover,.guest-row[role="button"].selected{background:#17263d}
 .guest-row[role="button"]:focus-visible{outline:2px solid #60a5fa;outline-offset:2px}
 .guest-detail-panel{margin-top:16px}
+
+.guest-config-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin:12px 0 22px}
+.guest-config-item{display:flex;flex-direction:column;gap:6px;min-width:0;padding:12px;border:1px solid #263449;border-radius:9px;background:#111c2e}
+.guest-config-item span{color:#94a3b8;font-size:.78rem;text-transform:uppercase;letter-spacing:.04em}
+.guest-config-item strong{overflow-wrap:anywhere;color:#e2e8f0;font-size:.9rem;font-weight:600}
