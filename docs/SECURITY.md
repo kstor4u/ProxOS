@@ -1,14 +1,14 @@
 # Security checklist
 
-This project manages virtualization infrastructure. Do not expose it to untrusted networks until the following controls are implemented and reviewed.
+This project manages virtualization infrastructure. The MVP includes the controls marked complete below, but a production deployment still requires the remaining operational controls and a security review.
 
 - [x] User authentication and session management (initial implementation; further hardening and tests remain)
 - [x] Minimal setup-status endpoint with no-store response; bootstrap UI shown only before first account creation and when explicitly enabled
 - [x] Database-backed administrator authorization for user management and Proxmox mutations
 - [x] Socket.IO session authentication, strict frontend Origin check, and per-user rooms
 - [ ] Role-based authorization for every sensitive endpoint
-- [ ] CSRF protection if cookie-based sessions are used
-- [ ] Strict CORS allowlist
+- [x] CSRF protection for cookie-based sessions: exact `Origin`, required `X-ProxOS-Request: 1` custom header, and rejection of `Sec-Fetch-Site: cross-site`
+- [x] Strict CORS allowlist for the configured `FRONTEND_ORIGIN`
 - [x] Proxmox target allowlist: IPv4 literals, explicit CIDRs, port 8006, reserved-range rejection, and no DNS resolution
 - [ ] Proxmox API tokens stored encrypted at rest
 - [ ] Encryption key stored outside MongoDB and outside source control
@@ -30,4 +30,4 @@ This reduces DNS rebinding and arbitrary destination risks, but it is not a subs
 
 The initial administrator is protected by a MongoDB unique partial index on `isInitialAdmin: true`. The bootstrap route waits for the index to initialize before accepting requests; concurrent attempts can produce at most one initial admin. New users default to the non-privileged `user` role.
 
-The current scaffold does not yet implement all security controls in full.
+## Browser request protection\n\nThe API uses an HttpOnly session cookie with `SameSite=Strict`. Every state-changing request (`POST`, `PUT`, `PATCH`, `DELETE`) must include the exact configured `Origin` and the non-simple `X-ProxOS-Request: 1` header. Requests identified by Fetch Metadata as `Sec-Fetch-Site: cross-site` are rejected. The frontend Axios client supplies the custom header; browsers must preflight it, and CORS grants credentials only to `FRONTEND_ORIGIN`. Safe `GET`, `HEAD`, and `OPTIONS` requests do not require these mutation signals.\n\nThis is layered CSRF protection, not a replacement for XSS prevention: a script executing in the trusted frontend origin can make authenticated requests. Keep dependencies patched, avoid unsafe HTML rendering, and deploy the frontend and API only over HTTPS.
