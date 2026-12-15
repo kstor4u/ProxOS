@@ -15,7 +15,8 @@ interface Server { id: string; name: string; baseUrl: string; lastStatus: 'unkno
 interface GuestInfo { vmid: number; name?: string; status: string; cpu?: number; maxcpu?: number; mem?: number; maxmem?: number; disk?: number; maxdisk?: number; uptime?: number }
 interface StorageInfo { storage: string; type?: string; active?: number; enabled?: number; used?: number; total?: number; avail?: number }
 interface RrdSample { time: number; cpu?: number; memused?: number; memtotal?: number; netin?: number; netout?: number }
-interface TaskLogEntry { n: number; t: string }\ninterface SnapshotInfo { name: string; snaptime?: number; description?: string; vmstate?: boolean; parent?: string }
+interface TaskLogEntry { n: number; t: string }
+interface SnapshotInfo { name: string; snaptime?: number; description?: string; vmstate?: boolean; parent?: string }
 interface TrackedTask { serverId: string; taskId: string; node: string; vmid: number; action: string; guestType?: 'qemu'|'lxc'; status?: 'running'|'stopped'|'unknown'; exitStatus?: string; startedAt?: string; finishedAt?: string; createdAt?: string }
 interface TaskState { status: 'running' | 'stopped' | 'unknown'; exitstatus?: string; startedAt?: string; finishedAt?: string }
 interface ResourceNode { node: string; status: string; maxcpu?: number; details?: { cpu?: number; uptime?: number; memory?: { used?: number; total?: number } }; qemu: GuestInfo[]; lxc: GuestInfo[]; storage: StorageInfo[]; rrd: RrdSample[]; rrdError?: string }
@@ -30,7 +31,8 @@ const timeframe=ref<'hour'|'day'|'week'|'month'|'year'>('hour')
 const showForm=ref(false),loading=ref(false),testing=ref(false),error=ref(''),success=ref('')
 const guestActionLoading=ref(false),guestActionMessage=ref('')
 const activeTask=ref<TrackedTask|null>(null),taskState=ref<TaskState|null>(null),taskLog=ref<TaskLogEntry[]>([]),taskError=ref('')
-const recentTasks=ref<TrackedTask[]>([]),tasksLoading=ref(false),tasksError=ref('')\nconst snapshots=ref<SnapshotInfo[]>([]),snapshotsLoading=ref(false),snapshotsError=ref(''),snapshotName=ref(''),snapshotDescription=ref(''),snapshotActionLoading=ref(false)
+const recentTasks=ref<TrackedTask[]>([]),tasksLoading=ref(false),tasksError=ref('')
+const snapshots=ref<SnapshotInfo[]>([]),snapshotsLoading=ref(false),snapshotsError=ref(''),snapshotName=ref(''),snapshotDescription=ref(''),snapshotActionLoading=ref(false)
 let taskPollTimer: ReturnType<typeof setInterval> | undefined
 let refreshTimer: ReturnType<typeof setInterval> | undefined
 const form=ref({name:'',baseUrl:'https://',username:'root@pam',tokenId:'',tokenSecret:''})

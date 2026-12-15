@@ -41,6 +41,9 @@ const actionLabels: Record<string, string> = {
   'proxmox.guest.start': 'Démarrage VM / CT',
   'proxmox.guest.shutdown': 'Arrêt VM / CT',
   'proxmox.guest.reboot': 'Redémarrage VM / CT',
+  'proxmox.snapshot.create': 'Création snapshot',
+  'proxmox.snapshot.delete': 'Suppression snapshot',
+  'proxmox.snapshot.rollback': 'Restauration snapshot',
 }
 
 function detailsLabel(event: AuditEvent) {
