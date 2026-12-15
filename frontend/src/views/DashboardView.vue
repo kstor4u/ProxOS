@@ -15,6 +15,9 @@ interface Server { id: string; name: string; baseUrl: string; lastStatus: 'unkno
 interface GuestInfo { vmid: number; name?: string; status: string; cpu?: number; maxcpu?: number; mem?: number; maxmem?: number; disk?: number; maxdisk?: number; uptime?: number }
 interface StorageInfo { storage: string; type?: string; active?: number; enabled?: number; used?: number; total?: number; avail?: number }
 interface RrdSample { time: number; cpu?: number; memused?: number; memtotal?: number; netin?: number; netout?: number }
+interface TaskLogEntry { n: number; t: string }
+interface TrackedTask { serverId: string; taskId: string; node: string; vmid: number; action: string }
+interface TaskState { status: 'running' | 'stopped'; exitstatus?: string; startedAt?: string; finishedAt?: string }
 interface ResourceNode { node: string; status: string; maxcpu?: number; details?: { cpu?: number; uptime?: number; memory?: { used?: number; total?: number } }; qemu: GuestInfo[]; lxc: GuestInfo[]; storage: StorageInfo[]; rrd: RrdSample[]; rrdError?: string }
 interface NodeInfo { node: string; status: string; maxcpu?: number }
 const auth=useAuthStore(),router=useRouter()
@@ -26,6 +29,8 @@ const guestConfig=ref<Record<string,string|number|boolean>>({}),guestConfigError
 const timeframe=ref<'hour'|'day'|'week'|'month'|'year'>('hour')
 const showForm=ref(false),loading=ref(false),testing=ref(false),error=ref(''),success=ref('')
 const guestActionLoading=ref(false),guestActionMessage=ref('')
+const activeTask=ref<TrackedTask|null>(null),taskState=ref<TaskState|null>(null),taskLog=ref<TaskLogEntry[]>([]),taskError=ref('')
+let taskPollTimer: ReturnType<typeof setInterval> | undefined
 let refreshTimer: ReturnType<typeof setInterval> | undefined
 const form=ref({name:'',baseUrl:'https://',username:'root@pam',tokenId:'',tokenSecret:''})
 function chartOption(samples:RrdSample[]) {
@@ -60,6 +65,28 @@ async function loadGuestConfig(){
   if(selectedServer.value===serverId&&selectedGuest.value?.node===guest.node&&selectedGuest.value.guest.vmid===guest.guest.vmid&&selectedGuest.value.type===guest.type)guestConfigLoading.value=false
  }
 }
+function stopTaskPolling(){if(taskPollTimer){clearInterval(taskPollTimer);taskPollTimer=undefined}}
+async function refreshTask(){
+ const task=activeTask.value
+ if(!task)return
+ try{
+  const base='/proxmox/servers/'+task.serverId+'/tasks/'+encodeURIComponent(task.taskId)
+  const [statusResponse,logResponse]=await Promise.all([
+   api.get<{task:TaskState}>(base+'/status'),
+   api.get<{log:TaskLogEntry[]}>(base+'/log?start=0&limit=200')
+  ])
+  if(activeTask.value?.taskId!==task.taskId||activeTask.value.serverId!==task.serverId)return
+  taskState.value=statusResponse.data.task
+  taskLog.value=logResponse.data.log??[]
+  taskError.value=''
+  if(taskState.value.status==='stopped')stopTaskPolling()
+ }catch(e){if(activeTask.value?.taskId===task.taskId)taskError.value=apiError(e,'Suivi de la tâche indisponible.')}
+}
+function watchTask(task:TrackedTask){
+ stopTaskPolling();activeTask.value=task;taskState.value=null;taskLog.value=[];taskError.value=''
+ void refreshTask()
+ taskPollTimer=setInterval(()=>void refreshTask(),3000)
+}
 async function runGuestAction(action:'start'|'shutdown'|'reboot'){
  if(!selectedServer.value||!selectedGuest.value||auth.user?.role!=='admin'||guestActionLoading.value)return
  const guest=selectedGuest.value
@@ -71,6 +98,7 @@ async function runGuestAction(action:'start'|'shutdown'|'reboot'){
   const path='/proxmox/servers/'+selectedServer.value+'/guests/'+encodeURIComponent(guest.node)+'/'+guest.type+'/'+guest.guest.vmid+'/actions'
   const r=await api.post<{accepted:boolean;taskId:string;action:string}>(path,{action})
   guestActionMessage.value=prompts[action]+' demandé. Tâche Proxmox : '+r.data.taskId
+  watchTask({serverId:selectedServer.value,taskId:r.data.taskId,node:guest.node,vmid:guest.guest.vmid,action})
   await loadResources()
  }catch(e){error.value=apiError(e,'Action Proxmox impossible. Vérifie les permissions du token API.')}
  finally{guestActionLoading.value=false}
@@ -99,7 +127,7 @@ async function loadResources(silent=false) {
  } catch(e) { if(!silent)error.value=apiError(e,'Impossible de récupérer les ressources Proxmox.') }
  finally {refreshing.value=false}
 }
-function selectServer(id:string){selectedServer.value=id;resources.value=[];selectedGuest.value=null;guestRrd.value=[];guestRrdError.value='';guestConfig.value={};guestConfigError.value='';if(id)void loadResources()}
+function selectServer(id:string){stopTaskPolling();activeTask.value=null;taskState.value=null;taskLog.value=[];taskError.value='';selectedServer.value=id;resources.value=[];selectedGuest.value=null;guestRrd.value=[];guestRrdError.value='';guestConfig.value={};guestConfigError.value='';if(id)void loadResources()}
 function bytes(v?:number){if(v===undefined)return'—';const u=['o','Ko','Mo','Go','To'];let n=v,i=0;while(n>=1024&&i<u.length-1){n/=1024;i++}return n.toFixed(1)+' '+u[i]}
 function percent(v?:number,t?:number){return v!==undefined&&t?Math.min(100,Math.round(v/t*100)):0}
 async function addServer(){error.value='';success.value='';loading.value=true;try{const r=await api.post<{server:Server}>('/proxmox/servers',form.value);servers.value.unshift(r.data.server);form.value={name:'',baseUrl:'https://',username:'root@pam',tokenId:'',tokenSecret:''};showForm.value=false;selectServer(r.data.server.id);success.value='Serveur enregistré. Le secret est chiffré côté serveur.'}catch(e){error.value=apiError(e,'Impossible d’enregistrer ce serveur.')}finally{loading.value=false}}
@@ -108,7 +136,7 @@ async function removeServer(){if(!selectedServer.value||!window.confirm('Supprim
 async function logout(){try{await auth.logout()}finally{await router.replace('/login')}}
 function startAutoRefresh(){if(refreshTimer)clearInterval(refreshTimer);refreshTimer=setInterval(()=>{if(autoRefresh.value&&selectedServer.value)void loadResources(true)},refreshSeconds*1000)}
 onMounted(async()=>{try{await loadServers();if(servers.value.length&&!selectedServer.value){selectedServer.value=servers.value[0].id;await loadResources()}}catch(e){error.value=apiError(e,'Impossible de charger les serveurs.')}startAutoRefresh()})
-onUnmounted(()=>{if(refreshTimer)clearInterval(refreshTimer)})
+onUnmounted(()=>{if(refreshTimer)clearInterval(refreshTimer);stopTaskPolling()})
 </script>
 <template>
 <main class="dashboard">
@@ -135,6 +163,13 @@ onUnmounted(()=>{if(refreshTimer)clearInterval(refreshTimer)})
   <button v-if="selectedGuest.guest.status==='running'" class="text-button" :disabled="guestActionLoading" @click="runGuestAction('reboot')">{{guestActionLoading?'Envoi…':'Redémarrer'}}</button>
  </div>
  <p v-if="guestActionMessage" class="notice success-notice" role="status">{{guestActionMessage}}</p>
+ <section v-if="activeTask&&activeTask.serverId===selectedServer" class="task-tracker" aria-live="polite">
+  <div class="section-heading"><div><h3>Suivi de la tâche Proxmox</h3><small class="muted">{{activeTask.taskId}}</small></div><strong>{{taskState?.status==='stopped'?'Terminée':taskState?.status==='running'?'En cours':'Récupération…'}}</strong></div>
+  <p v-if="taskState?.exitstatus" class="muted">Résultat : {{taskState.exitstatus}}</p>
+  <p v-if="taskError" class="notice error-notice">{{taskError}}</p>
+  <pre v-if="taskLog.length" class="task-log">{{taskLog.map(line=>line.t).join('\\n')}}</pre>
+  <p v-else-if="!taskError" class="muted">En attente des premières lignes du journal…</p>
+ </section>
  <h3>Configuration</h3>
  <p v-if="guestConfigLoading" class="muted">Chargement de la configuration…</p>
  <p v-else-if="guestConfigError" class="muted">Configuration indisponible : {{guestConfigError}}</p>
