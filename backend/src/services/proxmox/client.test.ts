@@ -60,6 +60,23 @@ describe('ProxmoxClient', () => {
     )
   })
 
+
+  it('reads node status, QEMU VMs and LXC containers from their API paths', async () => {
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: { cpu: 0.2, memory: { used: 512, total: 1024 } } })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ vmid: 100, name: 'router', status: 'running' }] })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: [{ vmid: 101, name: 'dns', status: 'running' }] })))
+    const client = new ProxmoxClient(credentials, request, 8_000, allowedCidrs)
+    await expect(client.getNodeStatus('pve-1')).resolves.toMatchObject({ cpu: 0.2 })
+    await expect(client.getNodeQemu('pve-1')).resolves.toHaveLength(1)
+    await expect(client.getNodeLxc('pve-1')).resolves.toHaveLength(1)
+    expect(request.mock.calls.map(call => call[0])).toEqual([
+      'https://192.168.1.10:8006/api2/json/nodes/pve-1/status',
+      'https://192.168.1.10:8006/api2/json/nodes/pve-1/qemu',
+      'https://192.168.1.10:8006/api2/json/nodes/pve-1/lxc',
+    ])
+  })
+
   it('transforms authentication failures into explicit errors', async () => {
     const request = vi.fn<typeof fetch>().mockResolvedValue(new Response('', { status: 401 }))
     const client = new ProxmoxClient(credentials, request, 8_000, allowedCidrs)
