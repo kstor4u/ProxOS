@@ -183,10 +183,10 @@ export class ProxmoxClient {
 
   resizeGuestDisk(node: string, guestType: ProxmoxGuestType, vmid: number, disk: string, currentConfig: Record<string, unknown>, increaseGb: number): Promise<void> {
     this.validateGuestTarget(node, guestType, vmid)
-    const allowed = guestType === 'qemu' ? /^(scsi|sata|virtio|ide)\\d+$/ : /^(rootfs|mp\\d+)$/
+    const allowed = guestType === 'qemu' ? /^(scsi|sata|virtio|ide)\d+$/ : /^(rootfs|mp\d+)$/
     const current = currentConfig[disk]
     if (!allowed.test(disk) || typeof current !== 'string' || current.length > 2048 ||
-      /(?:^|,)media=cdrom(?:,|$)/.test(current) || !/(?:^|,)size=\\d+(?:\\.\\d+)?[KMGTP]?(?:i?B)?(?:,|$)/i.test(current) ||
+      /(?:^|,)media=cdrom(?:,|$)/.test(current) || !/(?:^|,)size=\d+(?:\\.\d+)?[KMGTP]?(?:i?B)?(?:,|$)/i.test(current) ||
       !Number.isSafeInteger(increaseGb) || increaseGb < 1 || increaseGb > 2048) {
       throw new ProxmoxApiError('Disque existant ou augmentation de capacité invalide.')
     }
