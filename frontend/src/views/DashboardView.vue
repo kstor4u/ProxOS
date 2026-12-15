@@ -98,14 +98,15 @@ async function refreshTask(){
   if(activeTask.value?.taskId!==task.taskId||activeTask.value.serverId!==task.serverId)return
   taskState.value=statusResponse.data.task
   taskLog.value=logResponse.data.log??[]
+  recentTasks.value=recentTasks.value.map(item=>item.taskId===task.taskId?{...item,...statusResponse.data.task}:item)
   taskError.value=''
   if(taskState.value.status==='stopped')stopTaskPolling()
  }catch(e){if(activeTask.value?.taskId===task.taskId)taskError.value=apiError(e,'Suivi de la tâche indisponible.')}
 }
 function watchTask(task:TrackedTask){
- stopTaskPolling();activeTask.value=task;taskState.value=null;taskLog.value=[];taskError.value=''
+ stopTaskPolling();activeTask.value=task;taskState.value=task.status?{status:task.status,exitstatus:task.exitStatus,startedAt:task.startedAt,finishedAt:task.finishedAt}:null;taskLog.value=[];taskError.value=''
  void refreshTask()
- taskPollTimer=setInterval(()=>void refreshTask(),3000)
+ if(task.status!=='stopped')taskPollTimer=setInterval(()=>void refreshTask(),3000)
 }
 async function runGuestAction(action:'start'|'shutdown'|'reboot'){
  if(!selectedServer.value||!selectedGuest.value||auth.user?.role!=='admin'||guestActionLoading.value)return
