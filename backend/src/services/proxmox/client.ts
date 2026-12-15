@@ -130,6 +130,13 @@ export class ProxmoxClient {
     const query = new URLSearchParams({ timeframe, cf: 'AVERAGE' })
     return this.get<ProxmoxRrdSample[]>('/nodes/' + encodeURIComponent(node) + '/rrddata?' + query.toString())
   }
+  getGuestConfig(node: string, guestType: ProxmoxGuestType, vmid: number): Promise<Record<string, unknown>> {
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(node) || !Number.isSafeInteger(vmid) || vmid < 100 || !['qemu', 'lxc'].includes(guestType)) {
+      throw new ProxmoxApiError('Identifiant de machine Proxmox invalide.')
+    }
+    return this.get<Record<string, unknown>>('/nodes/' + encodeURIComponent(node) + '/' + guestType + '/' + vmid + '/config')
+  }
+
   getGuestRrdData(node: string, guestType: ProxmoxGuestType, vmid: number, timeframe: ProxmoxRrdTimeframe): Promise<ProxmoxRrdSample[]> {
     if (!/^[A-Za-z0-9._-]{1,64}$/.test(node) || !Number.isSafeInteger(vmid) || vmid < 100) {
       throw new ProxmoxApiError('Identifiant de machine Proxmox invalide.')
