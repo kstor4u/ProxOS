@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { asyncHandler } from '../middleware/async-handler.js'
 import { requireAdmin } from '../middleware/require-admin.js'
 import { User } from '../models/User.js'
+import { ServerConnection } from '../models/ServerConnection.js'
 
 export const usersRouter = Router()
 usersRouter.use(requireAdmin)
@@ -114,6 +115,8 @@ usersRouter.delete('/:id', asyncHandler(async (req, res) => {
     }
   }
 
+  // Remove the deleted account's encrypted Proxmox credentials as well.
+  await ServerConnection.deleteMany({ ownerId: user._id })
   await user.deleteOne()
   res.status(204).end()
 }))
