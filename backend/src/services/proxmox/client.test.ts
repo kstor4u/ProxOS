@@ -156,7 +156,7 @@ describe('ProxmoxClient', () => {
   it('rejects malformed task IDs and unsafe log pagination', () => {
     const client = new ProxmoxClient(credentials, fetch, 8_000, allowedCidrs)
     expect(() => client.getTaskStatus('pve-1', 'not-an-upid')).toThrow('Identifiant de tâche')
-    expect(() => client.getTaskLog('pve-1', 'UPID:pve-1:abc', 0, 501)).toThrow('Pagination')
+    expect(() => client.getTaskLog('pve-1', 'UPID:pve-1:abc', 0, 501)).toThrow('journal')
     expect(() => client.getTaskLog('bad/node', 'UPID:pve-1:abc')).toThrow('Pagination')
   })
 
