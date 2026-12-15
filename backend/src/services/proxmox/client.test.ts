@@ -1,27 +1,52 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ProxmoxApiError, ProxmoxClient } from './client.js'
+import { isValidIpv4Cidr, validateProxmoxBaseUrl } from './target.js'
 
 const credentials = {
-  baseUrl: 'https://pve.example.test:8006',
+  baseUrl: 'https://192.168.1.10:8006',
   username: 'proxos@pve',
   tokenId: 'proxos-readonly',
   tokenSecret: 'secret-value',
 }
+const allowedCidrs = ['192.168.1.0/24']
 
-describe('ProxmoxClient', () => {
-  it('refuse HTTP et les URL contenant des identifiants', () => {
-    expect(() => new ProxmoxClient({ ...credentials, baseUrl: 'http://pve.example.test' })).toThrow('exige HTTPS')
-    expect(() => new ProxmoxClient({ ...credentials, baseUrl: 'https://user:pass@pve.example.test' })).toThrow('identifiants')
+describe('Proxmox target validation', () => {
+  it('accepts only valid IPv4 CIDR configuration', () => {
+    expect(isValidIpv4Cidr('192.168.1.0/24')).toBe(true)
+    expect(isValidIpv4Cidr('192.168.1.1/33')).toBe(false)
+    expect(isValidIpv4Cidr('example.test/24')).toBe(false)
   })
 
-  it('appelle l’API version avec un jeton API dans le header', async () => {
+  it('accepts an explicitly allowed IPv4 address on port 8006', () => {
+    expect(validateProxmoxBaseUrl(credentials.baseUrl, allowedCidrs)).toBe(credentials.baseUrl)
+  })
+
+  it.each([
+    'https://127.0.0.1:8006',
+    'https://169.254.169.254:8006',
+    'https://192.168.2.10:8006',
+    'https://pve.example.test:8006',
+    'https://[::1]:8006',
+    'https://192.168.1.10:8443',
+    'http://192.168.1.10:8006',
+  ])('rejects unsafe or non-allowlisted target %s', (url) => {
+    expect(() => validateProxmoxBaseUrl(url, ['0.0.0.0/0'])).toThrow()
+  })
+
+  it('rejects a target when no allowlist is configured', () => {
+    expect(() => validateProxmoxBaseUrl(credentials.baseUrl, [])).toThrow('PROXMOX_ALLOWED_CIDRS')
+  })
+})
+
+describe('ProxmoxClient', () => {
+  it('uses the Proxmox API token header and refuses redirects', async () => {
     const request = vi.fn<typeof fetch>().mockResolvedValue(
       new Response(JSON.stringify({ data: { version: '8.3.0', release: '8.3', repoid: 'abc' } })),
     )
-    const client = new ProxmoxClient(credentials, request)
+    const client = new ProxmoxClient(credentials, request, 8_000, allowedCidrs)
     await expect(client.getVersion()).resolves.toMatchObject({ version: '8.3.0' })
     expect(request).toHaveBeenCalledWith(
-      'https://pve.example.test:8006/api2/json/version',
+      'https://192.168.1.10:8006/api2/json/version',
       expect.objectContaining({
         method: 'GET',
         redirect: 'error',
@@ -32,15 +57,15 @@ describe('ProxmoxClient', () => {
     )
   })
 
-  it('transforme les refus d’authentification en erreur explicite', async () => {
+  it('transforms authentication failures into explicit errors', async () => {
     const request = vi.fn<typeof fetch>().mockResolvedValue(new Response('', { status: 401 }))
-    const client = new ProxmoxClient(credentials, request)
+    const client = new ProxmoxClient(credentials, request, 8_000, allowedCidrs)
     await expect(client.getNodes()).rejects.toThrow('Authentification refusée')
   })
 
-  it('ne révèle pas les détails réseau en cas de panne', async () => {
+  it('does not expose network details on connection failure', async () => {
     const request = vi.fn<typeof fetch>().mockRejectedValue(new Error('private network detail'))
-    const client = new ProxmoxClient(credentials, request)
+    const client = new ProxmoxClient(credentials, request, 8_000, allowedCidrs)
     await expect(client.getNodes()).rejects.toThrow(ProxmoxApiError)
     await expect(client.getNodes()).rejects.not.toThrow('private network detail')
   })
