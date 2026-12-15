@@ -130,6 +130,42 @@ proxmoxRouter.get('/servers/:id/resources', asyncHandler(async (req, res) => {
   }
 }))
 
+proxmoxRouter.post('/servers/:id/guests/:node/:type/:vmid/actions', requireAdmin, asyncHandler(async (req, res) => {
+  if (!isValidObjectId(req.params.id)) { res.status(400).json({ error: 'Identifiant serveur invalide.' }); return }
+  if (!/^[A-Za-z0-9._-]{1,64}$/.test(req.params.node)) { res.status(400).json({ error: 'Identifiant de nœud invalide.' }); return }
+  const guestTypeResult = z.enum(['qemu', 'lxc']).safeParse(req.params.type)
+  if (!guestTypeResult.success) { res.status(400).json({ error: 'Type de machine invalide.' }); return }
+  if (!/^[0-9]{1,10}$/.test(req.params.vmid) || !Number.isSafeInteger(Number(req.params.vmid)) || Number(req.params.vmid) < 100) {
+    res.status(400).json({ error: 'Identifiant de machine invalide.' }); return
+  }
+  const actionResult = z.object({ action: z.enum(['start', 'shutdown', 'reboot']) }).strict().safeParse(req.body)
+  if (!actionResult.success) { res.status(400).json({ error: 'Action de machine invalide.' }); return }
+  const connection = await ServerConnection.findOne({ _id: req.params.id, ownerId: req.session.userId })
+    .select('+encryptedTokenSecret +encryptionIv +encryptionAuthTag')
+  if (!connection) { res.status(404).json({ error: 'Serveur introuvable.' }); return }
+  const action = actionResult.data.action
+  const vmid = Number(req.params.vmid)
+  try {
+    const tokenSecret = decryptSecret({ ciphertext: connection.encryptedTokenSecret, iv: connection.encryptionIv, authTag: connection.encryptionAuthTag })
+    const client = new ProxmoxClient({ baseUrl: connection.baseUrl, username: connection.username, tokenId: connection.tokenId, tokenSecret }, fetch, 8_000, env.PROXMOX_ALLOWED_CIDRS)
+    const upid = await client.runGuestAction(req.params.node, guestTypeResult.data, vmid, action)
+    if (typeof upid !== 'string' || !/^UPID:[A-Za-z0-9._:-]{1,240}$/.test(upid)) {
+      throw new ProxmoxApiError('Proxmox a renvoyé un identifiant de tâche invalide.')
+    }
+    await recordAuditEvent(req, {
+      action: 'proxmox.guest.' + action,
+      targetType: 'guest',
+      targetId: String(vmid),
+      targetLabel: req.params.node + '/' + guestTypeResult.data + '/' + vmid,
+      details: { serverId: String(connection._id), taskId: upid },
+    })
+    res.status(202).json({ accepted: true, taskId: upid, action })
+  } catch (error) {
+    const message = error instanceof ProxmoxApiError ? error.message : 'Impossible d’exécuter cette action Proxmox.'
+    res.status(502).json({ error: message })
+  }
+}))
+
 proxmoxRouter.get('/servers/:id/guests/:node/:type/:vmid/config', asyncHandler(async (req, res) => {
   if (!isValidObjectId(req.params.id)) { res.status(400).json({ error: 'Identifiant serveur invalide.' }); return }
   if (!/^[A-Za-z0-9._-]{1,64}$/.test(req.params.node)) { res.status(400).json({ error: 'Identifiant de nœud invalide.' }); return }
