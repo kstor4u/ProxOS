@@ -22,6 +22,15 @@ const authLimiter = rateLimit({
   message: { error: 'Trop de tentatives. Réessaie dans quelques minutes.' },
 })
 
+authRouter.get('/setup-status', asyncHandler(async (_req, res) => {
+  const setupRequired = !(await User.exists())
+  res.setHeader('Cache-Control', 'no-store')
+  res.json({
+    setupRequired,
+    bootstrapEnabled: env.BOOTSTRAP_ADMIN_ENABLED,
+  })
+}))
+
 authRouter.post('/bootstrap', authLimiter, asyncHandler(async (req, res) => {
   if (!env.BOOTSTRAP_ADMIN_ENABLED) {
     res.status(404).json({ error: 'Initialisation administrateur désactivée.' })
