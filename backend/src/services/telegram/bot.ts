@@ -122,10 +122,14 @@ async function listStorage(chatId: number, user: TelegramUser, serverId: string)
     const storage = await client.getNodeStorage(node.node)
     lines.push(node.node + ':')
     for (const item of storage) {
-      const usage = item.total > 0 ? Math.min(100, Math.round(item.used / item.total * 100)) : null
+      const usedBytes = typeof item.used === 'number' && Number.isFinite(item.used) ? item.used : null
+      const totalBytes = typeof item.total === 'number' && Number.isFinite(item.total) ? item.total : null
+      const usage = usedBytes !== null && totalBytes !== null && totalBytes > 0
+        ? Math.min(100, Math.round(usedBytes / totalBytes * 100))
+        : null
       const state = usage === null ? 'indisponible' : usage >= 90 ? 'CRITIQUE' : usage >= 80 ? 'à surveiller' : 'normal'
-      const used = item.used >= 0 ? (item.used / 1024 ** 3).toFixed(1) + ' Gio' : '—'
-      const total = item.total > 0 ? (item.total / 1024 ** 3).toFixed(1) + ' Gio' : '—'
+      const used = usedBytes !== null && usedBytes >= 0 ? (usedBytes / 1024 ** 3).toFixed(1) + ' Gio' : '—'
+      const total = totalBytes !== null && totalBytes > 0 ? (totalBytes / 1024 ** 3).toFixed(1) + ' Gio' : '—'
       lines.push(item.storage + ' · ' + state + ' · ' + (usage === null ? '—' : usage + '%') + ' · ' + used + ' / ' + total)
     }
   }
