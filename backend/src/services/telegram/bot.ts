@@ -299,10 +299,20 @@ async function processMessage(update: TelegramUpdate): Promise<void> {
 }
 
 async function pollTelegram(): Promise<void> {
-  const savedState = await TelegramBotState.findById(stateId).lean().exec() as { offset?: number } | null
-  let offset = savedState?.offset ?? 0
+  let offset = 0
+  let loadedState = false
+  let webhookCleared = false
   while (polling) {
     try {
+      if (!loadedState) {
+        const savedState = await TelegramBotState.findById(stateId).lean().exec() as { offset?: number } | null
+        offset = savedState?.offset ?? 0
+        loadedState = true
+      }
+      if (!webhookCleared) {
+        await telegramApi<boolean>('deleteWebhook', { drop_pending_updates: false })
+        webhookCleared = true
+      }
       const updates = await telegramApi<TelegramUpdate[]>('getUpdates', {
         offset,
         timeout: 20,
