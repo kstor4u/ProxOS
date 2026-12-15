@@ -9,4 +9,4 @@
 
 Sessions are stored in MongoDB. Cookies are HttpOnly and SameSite=Strict; production cookies require HTTPS. Passwords are hashed using Argon2id. Never expose the backend directly to the public internet before configuring HTTPS, a strong session secret, backups, firewall rules, and a trusted frontend origin.
 
-The bootstrap endpoint must be disabled after first use. The initial implementation checks that no user exists before creating the first admin; do not expose bootstrap publicly during setup. Multi-admin management and recovery flows are not implemented yet.
+The bootstrap endpoint must be disabled after first use. Bootstrap creates the initial account with a permanent marker protected by a MongoDB unique partial index; this prevents two concurrent requests (including requests handled by separate backend instances) from creating multiple initial administrators. The preliminary user lookup improves the response but is not the concurrency control—the unique index is. The backend waits for `User.init()` before accepting bootstrap so the index is present. Multi-admin management and recovery flows are not implemented yet.
