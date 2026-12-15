@@ -14,6 +14,10 @@ The browser must never receive Proxmox API credentials and must never call a Pro
 - `workers`: bounded background jobs for long-running operations.
 - `telegram`: optional long-polling bot adapter with ProxOS account mapping and role-checked commands.
 
+## Proposed host network boundary
+
+The host Wi-Fi, captive portal and VPN feature is not implemented. Its proposed architecture is a separate, unprivileged systemd agent on the Linux ProxOS host, connected to the Express API through a narrowly mounted Unix socket. The design and phased delivery gates are documented in [Host network management](HOST_NETWORK_DESIGN.md). No host network access should be added to the existing containers before that design is reviewed.
+
 ## Data
 
 MongoDB stores application users, server connection metadata, encrypted credentials, preferences, task history and audit events. High-frequency metrics should not be persisted indefinitely at raw sampling frequency.
