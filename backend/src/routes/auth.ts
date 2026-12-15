@@ -34,7 +34,9 @@ authRouter.post('/bootstrap', authLimiter, async (req, res) => {
   }
 
   try {
-    // Atomic single-document guard: only the first account can be created.
+    // Ensure the unique partial index exists before accepting a bootstrap request.
+    // The index, not this preliminary read, is what makes concurrent requests safe.
+    await User.init()
     const existing = await User.findOne().select('_id').lean()
     if (existing) {
       res.status(409).json({ error: 'Un compte existe déjà. Initialisation impossible.' })
@@ -42,12 +44,17 @@ authRouter.post('/bootstrap', authLimiter, async (req, res) => {
     }
 
     const passwordHash = await argon2.hash(parsed.data.password, { type: argon2.argon2id })
-    const user = await User.create({ email: parsed.data.email, passwordHash, role: 'admin' })
+    const user = await User.create({
+      email: parsed.data.email,
+      passwordHash,
+      role: 'admin',
+      isInitialAdmin: true,
+    })
     await new Promise<void>((resolve, reject) => req.session.regenerate((error) => error ? reject(error) : resolve()))
     req.session.userId = user.id
     res.status(201).json({ user: { id: user.id, email: user.email, role: user.role } })
   } catch (error) {
-    // Concurrent bootstrap attempts can race on the unique email index.
+    // The unique partial index allows only one initial admin, even across app instances.
     if (error && typeof error === 'object' && 'code' in error && error.code === 11000) {
       res.status(409).json({ error: 'Un compte existe déjà ou cet email est déjà utilisé.' })
       return
