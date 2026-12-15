@@ -72,4 +72,13 @@ describe('ProxmoxClient', () => {
     await expect(client.getNodes()).rejects.toThrow(ProxmoxApiError)
     await expect(client.getNodes()).rejects.not.toThrow('private network detail')
   })
+
+  it.each(['bad\\nvalue', 'bad\\rvalue', 'bad;value'])('rejects unsafe credential characters', (tokenSecret) => {
+    expect(() => new ProxmoxClient(
+      { ...credentials, tokenSecret },
+      fetch,
+      8_000,
+      allowedCidrs,
+    )).toThrow('identifiants API Proxmox sont invalides')
+  })
 })
