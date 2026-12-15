@@ -3,6 +3,7 @@ import { isValidObjectId } from 'mongoose'
 import { z } from 'zod'
 import { env } from '../config/env.js'
 import { requireAuth } from '../middleware/require-auth.js'
+import { asyncHandler } from '../middleware/async-handler.js'
 import { ServerConnection } from '../models/ServerConnection.js'
 import { decryptSecret, encryptSecret } from '../services/security/crypto.js'
 import { ProxmoxApiError, ProxmoxClient } from '../services/proxmox/client.js'
@@ -33,13 +34,13 @@ function publicConnection(connection: any) {
   }
 }
 
-proxmoxRouter.get('/servers', async (req, res) => {
+proxmoxRouter.get('/servers', asyncHandler(async (req, res) => {
   const connections = await ServerConnection.find({ ownerId: req.session.userId })
     .sort({ createdAt: -1 }).lean()
   res.json({ servers: connections.map(publicConnection) })
-})
+}))
 
-proxmoxRouter.post('/servers', async (req, res) => {
+proxmoxRouter.post('/servers', asyncHandler(async (req, res) => {
   const parsed = createSchema.safeParse(req.body)
   if (!parsed.success) {
     res.status(400).json({ error: 'Informations du serveur invalides.' })
@@ -75,9 +76,9 @@ proxmoxRouter.post('/servers', async (req, res) => {
     }
     res.status(500).json({ error: 'Impossible d’enregistrer le serveur.' })
   }
-})
+}))
 
-proxmoxRouter.delete('/servers/:id', async (req, res) => {
+proxmoxRouter.delete('/servers/:id', asyncHandler(async (req, res) => {
   if (!isValidObjectId(req.params.id)) {
     res.status(400).json({ error: 'Identifiant invalide.' })
     return
@@ -88,9 +89,9 @@ proxmoxRouter.delete('/servers/:id', async (req, res) => {
     return
   }
   res.status(204).end()
-})
+}))
 
-proxmoxRouter.post('/servers/:id/test', async (req, res) => {
+proxmoxRouter.post('/servers/:id/test', asyncHandler(async (req, res) => {
   if (!env.PROXMOX_TEST_ENDPOINT_ENABLED) {
     res.status(404).json({ error: 'Test de connexion désactivé dans la configuration.' })
     return
@@ -130,9 +131,9 @@ proxmoxRouter.post('/servers/:id/test', async (req, res) => {
     const message = error instanceof ProxmoxApiError ? error.message : 'Échec du test de connexion Proxmox.'
     res.status(502).json({ error: message })
   }
-})
+}))
 
-proxmoxRouter.post('/test-connection', async (req, res) => {
+proxmoxRouter.post('/test-connection', asyncHandler(async (req, res) => {
   if (!env.PROXMOX_TEST_ENDPOINT_ENABLED) {
     res.status(404).json({ error: 'Test de connexion désactivé dans la configuration.' })
     return
@@ -150,4 +151,4 @@ proxmoxRouter.post('/test-connection', async (req, res) => {
     const message = error instanceof ProxmoxApiError ? error.message : 'Échec du test de connexion Proxmox.'
     res.status(502).json({ error: message })
   }
-})
+}))
