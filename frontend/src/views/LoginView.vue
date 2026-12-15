@@ -1,29 +1,86 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { apiError } from '../services/api'
-const router = useRouter(); const auth = useAuthStore()
-const email = ref(''); const password = ref(''); const bootstrapMode = ref(false); const loading = ref(false); const error = ref('')
+
+const router = useRouter()
+const auth = useAuthStore()
+const email = ref('')
+const password = ref('')
+const loading = ref(false)
+const checkingSetup = ref(true)
+const error = ref('')
+
+const setupRequired = computed(() => auth.setupStatus?.setupRequired === true)
+const canBootstrap = computed(() => setupRequired.value && auth.setupStatus?.bootstrapEnabled === true)
+const setupUnavailable = computed(() => setupRequired.value && auth.setupStatus?.bootstrapEnabled === false)
+
+onMounted(async () => {
+  try {
+    await auth.loadSetupStatus()
+  } catch (cause) {
+    error.value = apiError(cause, 'Impossible de vérifier l’état de cette installation.')
+  } finally {
+    checkingSetup.value = false
+  }
+})
+
 async function submit() {
-  error.value = ''; loading.value = true
-  try { if (bootstrapMode.value) await auth.bootstrap(email.value, password.value); else await auth.login(email.value, password.value); await router.replace('/') }
-  catch (cause) { error.value = apiError(cause, 'Une erreur est survenue. Vérifie la configuration du serveur.') }
-  finally { loading.value = false }
+  if (!auth.setupStatus || setupUnavailable.value) return
+  error.value = ''
+  loading.value = true
+  try {
+    if (canBootstrap.value) await auth.bootstrap(email.value, password.value)
+    else await auth.login(email.value, password.value)
+    await router.replace('/')
+  } catch (cause) {
+    error.value = apiError(cause, 'Une erreur est survenue. Vérifie la configuration du serveur.')
+  } finally {
+    loading.value = false
+  }
 }
 </script>
+
 <template>
-  <main class="auth-page"><section class="auth-card">
-    <div class="brand-mark">P</div><p class="eyebrow">PROXOS / CONSOLE PRIVÉE</p>
-    <h1>{{ bootstrapMode ? 'Créer l’administrateur' : 'Bon retour.' }}</h1>
-    <p class="muted">{{ bootstrapMode ? 'Initialise le premier compte de cette installation.' : 'Connecte-toi pour gérer ton infrastructure.' }}</p>
-    <form class="auth-form" @submit.prevent="submit">
-      <label for="email">Adresse email</label><input id="email" v-model.trim="email" type="email" autocomplete="username" required maxlength="254" placeholder="admin@exemple.fr">
-      <label for="password">Mot de passe</label><input id="password" v-model="password" type="password" :autocomplete="bootstrapMode ? 'new-password' : 'current-password'" required minlength="12" maxlength="128" placeholder="12 caractères minimum">
-      <p v-if="error" class="form-error" role="alert">{{ error }}</p>
-      <button class="primary-button full-width" type="submit" :disabled="loading">{{ loading ? 'Patiente…' : bootstrapMode ? 'Créer le compte' : 'Se connecter' }}</button>
-    </form>
-    <button class="text-button" type="button" @click="bootstrapMode = !bootstrapMode; error = ''">{{ bootstrapMode ? 'J’ai déjà un compte' : 'Première installation ? Initialiser le compte admin' }}</button>
-    <p v-if="bootstrapMode" class="hint">Fonctionne uniquement si BOOTSTRAP_ADMIN_ENABLED=true côté backend. Désactive cette option après création.</p>
-  </section></main>
+  <main class="auth-page">
+    <section class="auth-card">
+      <div class="brand-mark">P</div>
+      <p class="eyebrow">PROXOS / CONSOLE PRIVÉE</p>
+      <h1>{{ canBootstrap ? 'Créer l’administrateur' : 'Bon retour.' }}</h1>
+      <p class="muted">
+        {{ canBootstrap ? 'Initialise le premier compte de cette installation.' : 'Connecte-toi pour gérer ton infrastructure.' }}
+      </p>
+
+      <p v-if="checkingSetup" class="hint" role="status">Vérification de l’installation…</p>
+      <p v-else-if="setupUnavailable" class="form-error" role="alert">
+        Aucun compte n’existe encore, mais l’initialisation est désactivée. Active BOOTSTRAP_ADMIN_ENABLED côté backend pour créer le premier administrateur.
+      </p>
+      <form v-else-if="auth.setupStatus" class="auth-form" @submit.prevent="submit">
+        <label for="email">Adresse email</label>
+        <input id="email" v-model.trim="email" type="email" autocomplete="username" required maxlength="254" placeholder="admin@exemple.fr">
+
+        <label for="password">Mot de passe</label>
+        <input
+          id="password"
+          v-model="password"
+          type="password"
+          :autocomplete="canBootstrap ? 'new-password' : 'current-password'"
+          required
+          minlength="12"
+          maxlength="128"
+          placeholder="12 caractères minimum"
+        >
+
+        <p v-if="error" class="form-error" role="alert">{{ error }}</p>
+        <button class="primary-button full-width" type="submit" :disabled="loading">
+          {{ loading ? 'Patiente…' : canBootstrap ? 'Créer le compte' : 'Se connecter' }}
+        </button>
+      </form>
+      <p v-else-if="error" class="form-error" role="alert">{{ error }}</p>
+      <p v-if="canBootstrap" class="hint">
+        Cette initialisation est disponible uniquement avant la création du premier compte. Désactive BOOTSTRAP_ADMIN_ENABLED après la création.
+      </p>
+    </section>
+  </main>
 </template>
