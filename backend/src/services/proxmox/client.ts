@@ -21,7 +21,8 @@ export interface ProxmoxRrdSample { time: number; cpu?: number; memused?: number
 export interface ProxmoxGuest { vmid: number; name?: string; status: string; cpu?: number; maxcpu?: number; mem?: number; maxmem?: number; disk?: number; maxdisk?: number; uptime?: number }
 export interface ProxmoxTaskStatus { status: 'running' | 'stopped'; exitstatus?: string; type?: string; user?: string; starttime?: number; endtime?: number }
 export interface ProxmoxTaskLogEntry { n: number; t: string }
-export interface ProxmoxSnapshot { name: string; snaptime?: number; description?: string; vmstate?: boolean; parent?: string }\nexport interface ProxmoxBackup { volid: string; format?: string; size?: number; ctime?: number; vmid?: number; notes?: string }
+export interface ProxmoxSnapshot { name: string; snaptime?: number; description?: string; vmstate?: boolean; parent?: string }
+export interface ProxmoxBackup { volid: string; format?: string; size?: number; ctime?: number; vmid?: number; notes?: string }
 
 export interface ProxmoxNode {
   node: string
