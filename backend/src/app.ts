@@ -43,5 +43,11 @@ app.use(sessionMiddleware)
 // Cookie-authenticated mutations require strict Origin + custom-header CSRF signals.
 app.use(csrfProtection(env.FRONTEND_ORIGIN))
 
+app.use('/api', (_req, res, next) => {
+  // API responses include authentication and infrastructure metadata; never cache them.
+  res.setHeader('Cache-Control', 'no-store')
+  next()
+})
+
 app.use('/api', apiRouter)
 app.use(errorHandler)
