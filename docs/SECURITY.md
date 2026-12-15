@@ -2,7 +2,7 @@
 
 This project manages virtualization infrastructure. Do not expose it to untrusted networks until the following controls are implemented and reviewed.
 
-- [ ] User authentication and session management
+- [x] User authentication and session management (initial implementation; further hardening and tests remain)
 - [ ] Role-based authorization for every sensitive endpoint
 - [ ] CSRF protection if cookie-based sessions are used
 - [ ] Strict CORS allowlist
@@ -24,5 +24,7 @@ Set `PROXMOX_ALLOWED_CIDRS` in the backend environment to a comma-separated list
 Only HTTPS URLs with an explicit port `8006` and an IPv4 literal are accepted. DNS names and IPv6 are intentionally unsupported in this first hardened implementation. Loopback, link-local, carrier-grade NAT, documentation, benchmarking, multicast, and reserved IPv4 ranges are rejected even if a broad CIDR is configured. HTTP redirects are not followed.
 
 This reduces DNS rebinding and arbitrary destination risks, but it is not a substitute for network segmentation: firewall rules should also restrict the backend container so it can reach only the intended Proxmox management addresses and required infrastructure services.
+
+The initial administrator is protected by a MongoDB unique partial index on `isInitialAdmin: true`. The bootstrap route waits for the index to initialize before accepting requests; concurrent attempts can produce at most one initial admin. New users default to the non-privileged `user` role.
 
 The current scaffold does not yet implement all security controls in full.
