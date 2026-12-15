@@ -119,8 +119,8 @@ async function runGuestAction(action:'start'|'shutdown'|'reboot'){
  guestActionLoading.value=true;guestActionMessage.value='';error.value=''
  try{
   const path='/proxmox/servers/'+selectedServer.value+'/guests/'+encodeURIComponent(guest.node)+'/'+guest.type+'/'+guest.guest.vmid+'/actions'
-  const r=await api.post<{accepted:boolean;taskId:string;action:string}>(path,{action})
-  guestActionMessage.value=prompts[action]+' demandé. Tâche Proxmox : '+r.data.taskId
+  const r=await api.post<{accepted:boolean;taskId:string;action:string;trackingWarning?:boolean}>(path,{action})
+  guestActionMessage.value=prompts[action]+' demandé. Tâche Proxmox : '+r.data.taskId+(r.data.trackingWarning?' — Attention : suivi non enregistré localement, consulte Proxmox directement.':'')
   watchTask({serverId:selectedServer.value,taskId:r.data.taskId,node:guest.node,vmid:guest.guest.vmid,action})
   void loadRecentTasks(selectedServer.value)
   await loadResources()
