@@ -7,6 +7,8 @@ import { ServerConnection } from '../../models/ServerConnection.js'
 import { ProxmoxTask } from '../../models/ProxmoxTask.js'
 import { AuditLog } from '../../models/AuditLog.js'
 import { TelegramBotState } from '../../models/TelegramBotState.js'
+import { TelegramAlertSubscription } from '../../models/TelegramAlertSubscription.js'
+import { TelegramAlertState } from '../../models/TelegramAlertState.js'
 import { decryptSecret } from '../security/crypto.js'
 import { ProxmoxApiError, ProxmoxClient, type ProxmoxGuestType } from '../proxmox/client.js'
 
@@ -329,6 +331,83 @@ async function confirmGuestAction(chatId: number, telegramUserId: number, user: 
   )
 }
 
+async function configureAlerts(chatId: number, user: TelegramUser, enabled: boolean) {
+  await TelegramAlertSubscription.findOneAndUpdate(
+    { userId: user._id },
+    { $set: { telegramUserId: chatId, enabled } },
+    { upsert: true, new: true, setDefaultsOnInsert: true },
+  )
+  await sendMessage(chatId, enabled
+    ? 'Alertes de stockage activées. Vérification automatique toutes les 5 minutes (seuils : 80 % et 90 %).'
+    : 'Alertes de stockage désactivées.')
+}
+
+let alertScanRunning = false
+
+async function scanStorageAlerts(): Promise<void> {
+  if (alertScanRunning) return
+  alertScanRunning = true
+  try {
+    const subscriptions = await TelegramAlertSubscription.find({ enabled: true }).lean()
+    for (const subscription of subscriptions) {
+      try {
+        const user = await User.findById(subscription.userId).select('email role').lean().exec() as TelegramUser | null
+        if (!user) continue
+        const servers = await ServerConnection.find({ ownerId: user._id })
+          .select('+encryptedTokenSecret +encryptionIv +encryptionAuthTag')
+        for (const server of servers) {
+          try {
+            const tokenSecret = decryptSecret({
+              ciphertext: server.encryptedTokenSecret,
+              iv: server.encryptionIv,
+              authTag: server.encryptionAuthTag,
+            })
+            const client = new ProxmoxClient({
+              baseUrl: server.baseUrl,
+              username: server.username,
+              tokenId: server.tokenId,
+              tokenSecret,
+            }, fetch, 8_000, env.PROXMOX_ALLOWED_CIDRS)
+            const nodes = await client.getNodes()
+            for (const node of nodes) {
+              try {
+                const storages = await client.getNodeStorage(node.node)
+                for (const storage of storages) {
+                  if (storage.active === 0 || storage.enabled === 0 ||
+                    typeof storage.used !== 'number' || !Number.isFinite(storage.used) ||
+                    typeof storage.total !== 'number' || !Number.isFinite(storage.total) || storage.total <= 0) continue
+                  const percent = Math.min(100, Math.round(storage.used / storage.total * 100))
+                  const severity = percent >= 90 ? 'critical' : percent >= 80 ? 'warning' : 'normal'
+                  const stateId = [String(user._id), String(server._id), node.node, storage.storage].join(':')
+                  const previous = await TelegramAlertState.findById(stateId).lean().exec()
+                  if (previous?.severity !== severity) {
+                    if (severity === 'critical' || severity === 'warning') {
+                      await sendMessage(subscription.telegramUserId,
+                        '⚠️ Stockage ' + severity.toUpperCase() + '\n' + server.name + ' · ' +
+                        node.node + ' · ' + storage.storage + '\nOccupation : ' + percent + '%')
+                    } else if (previous?.severity === 'critical' || previous?.severity === 'warning') {
+                      await sendMessage(subscription.telegramUserId,
+                        '✅ Stockage revenu à la normale\n' + server.name + ' · ' +
+                        node.node + ' · ' + storage.storage + '\nOccupation : ' + percent + '%')
+                    }
+                    await TelegramAlertState.findOneAndUpdate(
+                      { _id: stateId },
+                      { $set: { severity, updatedAt: new Date() } },
+                      { upsert: true },
+                    )
+                  }
+                }
+              } catch { /* A node failure must not stop checks for other nodes. */ }
+            }
+          } catch { /* A server failure must not stop checks for other servers. */ }
+        }
+      } catch { /* Keep the subscription for the next scheduled scan. */ }
+    }
+  } finally {
+    alertScanRunning = false
+  }
+}
+
 async function processMessage(update: TelegramUpdate): Promise<void> {
   const message = update.message
   const telegramUserId = message?.from?.id
@@ -371,6 +450,13 @@ async function processMessage(update: TelegramUpdate): Promise<void> {
           break
         }
         await showNode(message.chat.id, user, args[0], args[1])
+        break
+      case '/alerts':
+        if (args.length !== 1 || (args[0] !== 'on' && args[0] !== 'off')) {
+          await sendMessage(message.chat.id, 'Syntaxe : /alerts on|off')
+          break
+        }
+        await configureAlerts(message.chat.id, user, args[0] === 'on')
         break
       case '/storage':
         if (!args[0]) { await sendMessage(message.chat.id, 'Syntaxe : /storage SERVER_ID'); break }
@@ -437,5 +523,7 @@ async function pollTelegram(): Promise<void> {
 export function startTelegramBot(): void {
   if (!env.TELEGRAM_BOT_TOKEN || polling) return
   polling = true
+  setTimeout(() => { void scanStorageAlerts() }, 10_000)
+  setInterval(() => { void scanStorageAlerts() }, 5 * 60_000)
   void pollTelegram().catch(() => { polling = false })
 }
