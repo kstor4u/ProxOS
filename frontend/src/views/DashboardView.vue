@@ -14,28 +14,24 @@ use([CanvasRenderer, LineChart, GridComponent, LegendComponent, TooltipComponent
 interface Server { id: string; name: string; baseUrl: string; lastStatus: 'unknown' | 'online' | 'offline' }
 interface GuestInfo { vmid: number; name?: string; status: string; mem?: number; maxmem?: number }
 interface StorageInfo { storage: string; type?: string; active?: number; enabled?: number; used?: number; total?: number; avail?: number }
-interface ResourceNode { node: string; status: string; maxcpu?: number; details?: { cpu?: number; uptime?: number; memory?: { used?: number; total?: number } }; qemu: GuestInfo[]; lxc: GuestInfo[]; storage: StorageInfo[] }
+interface RrdSample { time: number; cpu?: number; memused?: number; memtotal?: number; netin?: number; netout?: number }
+interface ResourceNode { node: string; status: string; maxcpu?: number; details?: { cpu?: number; uptime?: number; memory?: { used?: number; total?: number } }; qemu: GuestInfo[]; lxc: GuestInfo[]; storage: StorageInfo[]; rrd: RrdSample[] }
 interface NodeInfo { node: string; status: string; maxcpu?: number }
-interface Sample { time: string; cpu: number; memory: number }
 const auth=useAuthStore(),router=useRouter()
 const servers=ref<Server[]>([]),selectedServer=ref(''),nodes=ref<NodeInfo[]>([]),resources=ref<ResourceNode[]>([])
 const fetchedAt=ref(''),refreshing=ref(false),autoRefresh=ref(true),refreshSeconds=30
-const history=ref<Record<string,Sample[]>>({})
+const timeframe=ref<'hour'|'day'|'week'|'month'|'year'>('hour')
 const showForm=ref(false),loading=ref(false),testing=ref(false),error=ref(''),success=ref('')
 let refreshTimer: ReturnType<typeof setInterval> | undefined
 const form=ref({name:'',baseUrl:'https://',username:'root@pam',tokenId:'',tokenSecret:''})
-function recordHistory(data:ResourceNode[]) {
- const stamp=new Date().toLocaleTimeString()
- for(const node of data) {
-  const cpu=Math.max(0,Math.min(100,(node.details?.cpu??0)*100))
-  const mem=node.details?.memory?.total?Math.round((node.details.memory.used??0)/node.details.memory.total*100):0
-  const samples=history.value[node.node]??[]
-  history.value[node.node]=[...samples,{time:stamp,cpu,memory:Math.min(100,mem)}].slice(-20)
- }
-}
 function chartOption(node:ResourceNode) {
- const samples=history.value[node.node]??[]
- return { animation:false, tooltip:{trigger:'axis'}, legend:{textStyle:{color:'#cbd5e1'}}, grid:{left:42,right:18,top:34,bottom:28}, xAxis:{type:'category',data:samples.map(s=>s.time),axisLabel:{color:'#94a3b8'},axisLine:{lineStyle:{color:'#334155'}}}, yAxis:{type:'value',min:0,max:100,axisLabel:{color:'#94a3b8',formatter:'{value}%'},splitLine:{lineStyle:{color:'#263449'}}}, series:[{name:'CPU',type:'line',smooth:true,showSymbol:false,data:samples.map(s=>s.cpu)},{name:'RAM',type:'line',smooth:true,showSymbol:false,data:samples.map(s=>s.memory)}] }
+ const samples=node.rrd??[]
+ const times=samples.map(s=>new Date(s.time*1000).toLocaleTimeString([], {month:timeframe.value==='year'?'short':undefined,day:timeframe.value==='year'?'numeric':undefined,hour:'2-digit',minute:'2-digit'}))
+ const cpu=samples.map(s=>s.cpu===undefined?null:Math.round(s.cpu*1000)/10)
+ const memory=samples.map(s=>s.memtotal?Math.round((s.memused??0)/s.memtotal*1000)/10:null)
+ const netIn=samples.map(s=>s.netin===undefined?null:Math.round(s.netin/1048576*100)/100)
+ const netOut=samples.map(s=>s.netout===undefined?null:Math.round(s.netout/1048576*100)/100)
+ return { animation:false, tooltip:{trigger:'axis'}, legend:{textStyle:{color:'#cbd5e1'}}, grid:{left:48,right:52,top:34,bottom:42}, xAxis:{type:'category',data:times,axisLabel:{color:'#94a3b8',hideOverlap:true},axisLine:{lineStyle:{color:'#334155'}}}, yAxis:[{type:'value',min:0,max:100,axisLabel:{color:'#94a3b8',formatter:'{value}%'},splitLine:{lineStyle:{color:'#263449'}}},{type:'value',min:0,axisLabel:{color:'#94a3b8',formatter:'{value} MB/s'},splitLine:{show:false}}], series:[{name:'CPU',type:'line',smooth:true,showSymbol:false,data:cpu},{name:'RAM',type:'line',smooth:true,showSymbol:false,data:memory},{name:'Réseau entrant',type:'line',smooth:true,showSymbol:false,yAxisIndex:1,data:netIn},{name:'Réseau sortant',type:'line',smooth:true,showSymbol:false,yAxisIndex:1,data:netOut}] }
 }
 async function loadServers(){const r=await api.get<{servers:Server[]}>('/proxmox/servers');servers.value=r.data.servers}
 async function loadResources(silent=false) {
@@ -43,19 +39,19 @@ async function loadResources(silent=false) {
  if(!silent)error.value=''
  refreshing.value=true
  try {
-  const r=await api.get<{resources:ResourceNode[];fetchedAt:string}>('/proxmox/servers/'+selectedServer.value+'/resources')
-  resources.value=r.data.resources;fetchedAt.value=r.data.fetchedAt;recordHistory(r.data.resources)
+  const r=await api.get<{resources:ResourceNode[];fetchedAt:string}>('/proxmox/servers/'+selectedServer.value+'/resources?timeframe='+timeframe.value)
+  resources.value=r.data.resources;fetchedAt.value=r.data.fetchedAt
   if(!silent)success.value='Ressources actualisées.'
   await loadServers()
  } catch(e) { if(!silent)error.value=apiError(e,'Impossible de récupérer les ressources Proxmox.') }
  finally {refreshing.value=false}
 }
-function selectServer(id:string){selectedServer.value=id;resources.value=[];history.value={};if(id)void loadResources()}
+function selectServer(id:string){selectedServer.value=id;resources.value=[];if(id)void loadResources()}
 function bytes(v?:number){if(v===undefined)return'—';const u=['o','Ko','Mo','Go','To'];let n=v,i=0;while(n>=1024&&i<u.length-1){n/=1024;i++}return n.toFixed(1)+' '+u[i]}
 function percent(v?:number,t?:number){return v!==undefined&&t?Math.min(100,Math.round(v/t*100)):0}
 async function addServer(){error.value='';success.value='';loading.value=true;try{const r=await api.post<{server:Server}>('/proxmox/servers',form.value);servers.value.unshift(r.data.server);form.value={name:'',baseUrl:'https://',username:'root@pam',tokenId:'',tokenSecret:''};showForm.value=false;selectServer(r.data.server.id);success.value='Serveur enregistré. Le secret est chiffré côté serveur.'}catch(e){error.value=apiError(e,'Impossible d’enregistrer ce serveur.')}finally{loading.value=false}}
 async function testServer(){if(!selectedServer.value)return;error.value='';success.value='';testing.value=true;nodes.value=[];try{const r=await api.post<{version:string;nodes:NodeInfo[]}>('/proxmox/servers/'+selectedServer.value+'/test');nodes.value=r.data.nodes;success.value='Connexion réussie — Proxmox VE '+r.data.version;await loadServers();await loadResources()}catch(e){error.value=apiError(e,'Test de connexion impossible. Vérifie la configuration backend.');await loadServers()}finally{testing.value=false}}
-async function removeServer(){if(!selectedServer.value||!window.confirm('Supprimer ce serveur enregistré ?'))return;try{await api.delete('/proxmox/servers/'+selectedServer.value);servers.value=servers.value.filter(s=>s.id!==selectedServer.value);selectedServer.value='';resources.value=[];history.value={};success.value='Serveur supprimé.'}catch(e){error.value=apiError(e,'Suppression impossible.')}}
+async function removeServer(){if(!selectedServer.value||!window.confirm('Supprimer ce serveur enregistré ?'))return;try{await api.delete('/proxmox/servers/'+selectedServer.value);servers.value=servers.value.filter(s=>s.id!==selectedServer.value);selectedServer.value='';resources.value=[];success.value='Serveur supprimé.'}catch(e){error.value=apiError(e,'Suppression impossible.')}}
 async function logout(){try{await auth.logout()}finally{await router.replace('/login')}}
 function startAutoRefresh(){if(refreshTimer)clearInterval(refreshTimer);refreshTimer=setInterval(()=>{if(autoRefresh.value&&selectedServer.value)void loadResources(true)},refreshSeconds*1000)}
 onMounted(async()=>{try{await loadServers()}catch(e){error.value=apiError(e,'Impossible de charger les serveurs.')}startAutoRefresh()})
@@ -69,15 +65,15 @@ onUnmounted(()=>{if(refreshTimer)clearInterval(refreshTimer)})
 <p v-if="error" class="notice error-notice" role="alert">{{error}}</p><p v-if="success" class="notice success-notice" role="status">{{success}}</p>
 <section v-if="servers.length" class="panel server-panel"><div class="section-heading"><div><p class="eyebrow">MES HYPERVISEURS</p><h2>Serveurs Proxmox</h2></div><span class="muted">{{servers.length}} total</span></div>
 <div class="server-toolbar"><select :value="selectedServer" aria-label="Sélectionner un serveur" @change="selectServer(($event.target as HTMLSelectElement).value)"><option value="">Sélectionner un serveur</option><option v-for="s in servers" :key="s.id" :value="s.id">{{s.name}} — {{s.baseUrl}}</option></select><button class="primary-button" :disabled="!selectedServer||refreshing" @click="loadResources()">{{refreshing?'Actualisation…':'Actualiser maintenant'}}</button><button v-if="auth.user?.role==='admin'" class="text-button" :disabled="!selectedServer||testing" @click="testServer">{{testing?'Test…':'Tester la connexion'}}</button><button v-if="auth.user?.role==='admin'" class="danger-button" :disabled="!selectedServer" @click="removeServer">Supprimer</button></div>
-<div class="refresh-status"><label class="toggle-label"><input v-model="autoRefresh" type="checkbox"> Actualisation automatique (30 s)</label><small class="muted">Dernière mise à jour : {{fetchedAt?new Date(fetchedAt).toLocaleTimeString():'—'}}</small></div>
+<div class="refresh-status"><label class="toggle-label"><input v-model="autoRefresh" type="checkbox"> Actualisation automatique (30 s)</label><label class="toggle-label">Historique <select v-model="timeframe" :disabled="refreshing" @change="loadResources()"><option value="hour">1 heure</option><option value="day">24 heures</option><option value="week">7 jours</option><option value="month">30 jours</option><option value="year">1 an</option></select></label><small class="muted">Dernière mise à jour : {{fetchedAt?new Date(fetchedAt).toLocaleTimeString():'—'}}</small></div>
 <div class="server-list"><article v-for="s in servers" :key="s.id" class="server-row" :class="{selected:selectedServer===s.id}" @click="selectServer(s.id)"><span class="server-dot" :class="s.lastStatus"></span><div><strong>{{s.name}}</strong><small>{{s.baseUrl}}</small></div><span class="status-text">{{s.lastStatus==='online'?'En ligne':s.lastStatus==='offline'?'Hors ligne':'Non testé'}}</span></article></div>
 <div v-if="resources.length" class="resource-inventory"><div class="section-heading"><div><p class="eyebrow">INVENTAIRE EN DIRECT</p><h2>Nœuds et machines</h2></div><small class="muted">{{resources.length}} nœud(s)</small></div>
 <article v-for="node in resources" :key="node.node" class="node-card"><div class="node-heading"><strong>{{node.node}} — {{node.status}}</strong><small class="muted">{{node.maxcpu??'—'}} CPU · uptime {{Math.floor((node.details?.uptime??0)/86400)}} j</small></div>
 <div class="usage-grid"><div class="usage-card"><div><span>CPU</span><strong>{{Math.round((node.details?.cpu??0)*100)}}%</strong></div><div class="resource-bar"><span :style="{width:Math.min(100,(node.details?.cpu??0)*100)+'%'}"></span></div></div><div class="usage-card"><div><span>Mémoire</span><strong>{{percent(node.details?.memory?.used,node.details?.memory?.total)}}%</strong></div><div class="resource-bar"><span :style="{width:percent(node.details?.memory?.used,node.details?.memory?.total)+'%'}"></span></div><small>{{bytes(node.details?.memory?.used)}} / {{bytes(node.details?.memory?.total)}}</small></div></div>
-<div class="chart-panel"><h3>Historique CPU / RAM (session actuelle)</h3><VChart class="resource-chart" :option="chartOption(node)" autoresize /></div>
+<div class="chart-panel"><h3>Historique CPU, RAM et réseau — Proxmox RRD</h3><VChart class="resource-chart" :option="chartOption(node)" autoresize /></div>
 <div class="storage-list"><h3>Stockages</h3><article v-for="disk in node.storage" :key="disk.storage" class="storage-row"><div class="storage-title"><strong>{{disk.storage}}</strong><small>{{disk.type||'stockage'}} · {{bytes(disk.used)}} / {{bytes(disk.total)}}</small></div><strong>{{percent(disk.used,disk.total)}}%</strong><div class="resource-bar"><span :style="{width:percent(disk.used,disk.total)+'%'}"></span></div></article><p v-if="!node.storage.length" class="muted">Aucun stockage remonté par l’API.</p></div>
 <div class="guest-columns"><div><h3>Machines virtuelles QEMU <span>{{node.qemu.length}}</span></h3><article v-for="g in node.qemu" :key="'q'+g.vmid" class="guest-row"><div><strong>{{g.name||'VM '+g.vmid}}</strong><small>ID {{g.vmid}} · {{g.status}}</small></div><small>{{bytes(g.mem)}} / {{bytes(g.maxmem)}}</small></article><p v-if="!node.qemu.length" class="muted">Aucune VM.</p></div><div><h3>Conteneurs LXC <span>{{node.lxc.length}}</span></h3><article v-for="g in node.lxc" :key="'l'+g.vmid" class="guest-row"><div><strong>{{g.name||'CT '+g.vmid}}</strong><small>ID {{g.vmid}} · {{g.status}}</small></div><small>{{bytes(g.mem)}} / {{bytes(g.maxmem)}}</small></article><p v-if="!node.lxc.length" class="muted">Aucun conteneur.</p></div></div></article></div>
 <div v-else-if="selectedServer" class="empty-state compact-empty"><p class="muted">Aucune donnée chargée pour ce serveur. Lance une actualisation.</p></div></section>
 <section v-else class="empty-state"><div class="empty-icon">⌘</div><h2>Aucun serveur connecté</h2><p class="muted">Enregistre ton premier serveur Proxmox pour commencer.</p><button v-if="auth.user?.role==='admin'" class="primary-button" @click="showForm=true">Ajouter mon premier serveur</button></section>
-<p class="footer-note">ProxOS · Données actualisées toutes les 30 secondes · Secrets API conservés côté serveur.</p></main>
+<p class="footer-note">ProxOS · Données live actualisées toutes les 30 secondes · Historique fourni par Proxmox · Secrets API conservés côté serveur.</p></main>
 </template>
