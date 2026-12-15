@@ -15,6 +15,8 @@ const credentialsSchema = z.object({
   password: z.string().min(12).max(128),
 }).strict()
 
+const dummyPasswordHash = argon2.hash('ProxOS login timing equalization; this is not a valid account credential.', { type: argon2.argon2id })
+
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 10,
@@ -82,7 +84,9 @@ authRouter.post('/login', authLimiter, asyncHandler(async (req, res) => {
 
   try {
     const user = await User.findOne({ email: parsed.data.email }).select('+passwordHash')
-    const valid = user ? await argon2.verify(user.passwordHash, parsed.data.password) : false
+    // Always perform an Argon2id verification so unknown emails do not skip the expensive password check.
+    const fallbackHash = await dummyPasswordHash
+    const valid = await argon2.verify(user?.passwordHash ?? fallbackHash, parsed.data.password)
     if (!user || !valid) {
       res.status(401).json({ error: 'Email ou mot de passe incorrect.' })
       return
