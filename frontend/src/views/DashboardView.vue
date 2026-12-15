@@ -17,6 +17,8 @@ interface StorageInfo { storage: string; type?: string; active?: number; enabled
 interface RrdSample { time: number; cpu?: number; memused?: number; memtotal?: number; netin?: number; netout?: number }
 interface TaskLogEntry { n: number; t: string }
 interface SnapshotInfo { name: string; snaptime?: number; description?: string; vmstate?: boolean; parent?: string }
+interface BackupInfo { volid: string; storage: string; format?: string; size?: number; ctime?: number; vmid?: number; notes?: string }
+interface BackupStorage { storage: string }
 interface TrackedTask { serverId: string; taskId: string; node: string; vmid: number; action: string; guestType?: 'qemu'|'lxc'; status?: 'running'|'stopped'|'unknown'; exitStatus?: string; startedAt?: string; finishedAt?: string; createdAt?: string }
 interface TaskState { status: 'running' | 'stopped' | 'unknown'; exitstatus?: string; startedAt?: string; finishedAt?: string }
 interface ResourceNode { node: string; status: string; maxcpu?: number; details?: { cpu?: number; uptime?: number; memory?: { used?: number; total?: number } }; qemu: GuestInfo[]; lxc: GuestInfo[]; storage: StorageInfo[]; rrd: RrdSample[]; rrdError?: string }
@@ -33,6 +35,7 @@ const guestActionLoading=ref(false),guestActionMessage=ref('')
 const activeTask=ref<TrackedTask|null>(null),taskState=ref<TaskState|null>(null),taskLog=ref<TaskLogEntry[]>([]),taskError=ref('')
 const recentTasks=ref<TrackedTask[]>([]),tasksLoading=ref(false),tasksError=ref('')
 const snapshots=ref<SnapshotInfo[]>([]),snapshotsLoading=ref(false),snapshotsError=ref(''),snapshotName=ref(''),snapshotDescription=ref(''),snapshotActionLoading=ref(false)
+const backups=ref<BackupInfo[]>([]),backupStorages=ref<BackupStorage[]>([]),backupStorage=ref(''),backupsLoading=ref(false),backupsError=ref(''),backupMessage=ref(''),backupActionLoading=ref(false),restoreTargetVmid=ref<number>(200)
 let taskPollTimer: ReturnType<typeof setInterval> | undefined
 let refreshTimer: ReturnType<typeof setInterval> | undefined
 const form=ref({name:'',baseUrl:'https://',username:'root@pam',tokenId:'',tokenSecret:''})
@@ -81,6 +84,53 @@ async function loadSnapshots(){
  }catch(e){if(isCurrent())snapshotsError.value=apiError(e,'Impossible de charger les snapshots.')}
  finally{if(isCurrent())snapshotsLoading.value=false}
 }
+async function loadBackups(){
+ if(!selectedServer.value||!selectedGuest.value)return
+ const serverId=selectedServer.value,guest=selectedGuest.value
+ const isCurrent=()=>selectedServer.value===serverId&&selectedGuest.value?.node===guest.node&&selectedGuest.value?.type===guest.type&&selectedGuest.value?.guest.vmid===guest.guest.vmid
+ backupsLoading.value=true;backupsError.value=''
+ try{
+  const path='/proxmox/servers/'+serverId+'/guests/'+encodeURIComponent(guest.node)+'/'+guest.type+'/'+guest.guest.vmid+'/backups'
+  const r=await api.get<{backups:BackupInfo[];backupStorages:BackupStorage[]}>(path)
+  if(isCurrent()){
+   backups.value=r.data.backups??[]
+   backupStorages.value=r.data.backupStorages??[]
+   if(!backupStorages.value.some(item=>item.storage===backupStorage.value))backupStorage.value=backupStorages.value[0]?.storage??''
+  }
+ }catch(e){if(isCurrent())backupsError.value=apiError(e,'Impossible de charger les sauvegardes.')}
+ finally{if(isCurrent())backupsLoading.value=false}
+}
+async function runBackupAction(action:'create'|'restore',backup?:BackupInfo){
+ if(!selectedServer.value||!selectedGuest.value||auth.user?.role!=='admin'||backupActionLoading.value)return
+ const guest=selectedGuest.value,serverId=selectedServer.value
+ const label=guest.guest.name||(guest.type==='qemu'?'VM ':'CT ')+guest.guest.vmid
+ if(action==='create'){
+  if(!backupStorage.value){backupsError.value='Aucun stockage compatible avec les sauvegardes.';return}
+  if(!window.confirm('Lancer une sauvegarde de '+label+' sur '+backupStorage.value+' ?'))return
+ }else{
+  if(!backup)return
+  if(!Number.isSafeInteger(restoreTargetVmid.value)||restoreTargetVmid.value<100||restoreTargetVmid.value>999999999||restoreTargetVmid.value===guest.guest.vmid){
+   backupsError.value='Choisis un nouvel ID de VM/CT différent de celui de la source.';return
+  }
+  if(!window.confirm('Restaurer cette sauvegarde vers un nouvel ID '+restoreTargetVmid.value+' ? La machine source ne sera pas écrasée.'))return
+ }
+ backupActionLoading.value=true;backupsError.value='';backupMessage.value=''
+ try{
+  const base='/proxmox/servers/'+serverId+'/guests/'+encodeURIComponent(guest.node)+'/'+guest.type+'/'+guest.guest.vmid+'/backups'
+  let r
+  if(action==='create'){
+   r=await api.post<{taskId:string;action:string;trackingWarning?:boolean}>(base,{storage:backupStorage.value})
+  }else{
+   r=await api.post<{taskId:string;action:string;targetVmid:number;trackingWarning?:boolean}>(base+'/restore',{archive:backup.volid,targetVmid:restoreTargetVmid.value})
+  }
+  const taskVmid=action==='create'?guest.guest.vmid:restoreTargetVmid.value
+  backupMessage.value=(action==='create'?'Sauvegarde lancée.':'Restauration lancée vers l’ID '+taskVmid+'.')+' Tâche : '+r.data.taskId+(r.data.trackingWarning?' — suivi local indisponible, consulte Proxmox.':'')
+  watchTask({serverId,taskId:r.data.taskId,node:guest.node,vmid:taskVmid,guestType:guest.type,action:r.data.action})
+  void loadRecentTasks(serverId)
+  void loadBackups()
+ }catch(e){backupsError.value=apiError(e,'Opération de sauvegarde impossible.')}
+ finally{backupActionLoading.value=false}
+}
 async function runSnapshotAction(action:'create'|'delete'|'rollback',name?:string){
  if(!selectedServer.value||!selectedGuest.value||auth.user?.role!=='admin'||snapshotActionLoading.value)return
  const guest=selectedGuest.value,serverId=selectedServer.value
@@ -120,7 +170,7 @@ async function loadRecentTasks(serverId=selectedServer.value){
 function selectRecentTask(task:TrackedTask){
  watchTask({...task,serverId:selectedServer.value})
 }
-function taskActionLabel(action:string){return action==='start'?'Démarrage':action==='shutdown'?'Arrêt propre':action==='reboot'?'Redémarrage':action==='snapshot-create'?'Création snapshot':action==='snapshot-delete'?'Suppression snapshot':action==='snapshot-rollback'?'Restauration snapshot':action}
+function taskActionLabel(action:string){return action==='start'?'Démarrage':action==='shutdown'?'Arrêt propre':action==='reboot'?'Redémarrage':action==='snapshot-create'?'Création snapshot':action==='snapshot-delete'?'Suppression snapshot':action==='snapshot-rollback'?'Restauration snapshot':action==='backup-create'?'Création sauvegarde':action==='backup-restore'?'Restauration sauvegarde':action}
 function taskStatusLabel(status?:string){return status==='running'?'En cours':status==='stopped'?'Terminée':status==='unknown'?'Inconnu':'Non vérifié'}
 function stopTaskPolling(){if(taskPollTimer){clearInterval(taskPollTimer);taskPollTimer=undefined}}
 async function refreshTask(){
@@ -137,7 +187,7 @@ async function refreshTask(){
   taskLog.value=logResponse.data.log??[]
   recentTasks.value=recentTasks.value.map(item=>item.taskId===task.taskId?{...item,...statusResponse.data.task}:item)
   taskError.value=''
-  if(taskState.value.status==='stopped'){stopTaskPolling();if(task.action.startsWith('snapshot-')&&selectedGuest.value?.guest.vmid===task.vmid)void loadSnapshots()}
+  if(taskState.value.status==='stopped'){stopTaskPolling();if(task.action.startsWith('snapshot-')&&selectedGuest.value?.guest.vmid===task.vmid)void loadSnapshots();if(task.action.startsWith('backup-')&&selectedGuest.value&&selectedServer.value===task.serverId)void loadBackups()}
  }catch(e){if(activeTask.value?.taskId===task.taskId)taskError.value=apiError(e,'Suivi de la tâche indisponible.')}
 }
 function watchTask(task:TrackedTask){
@@ -165,7 +215,7 @@ async function runGuestAction(action:'start'|'shutdown'|'reboot'){
 function configLabel(key:string){return key.replace(/(\d+)/g,' $1').replace(/^./,letter=>letter.toUpperCase())}
 function toggleGuest(node:string,type:'qemu'|'lxc',guest:GuestInfo){
  if(selectedGuest.value?.node===node&&selectedGuest.value.type===type&&selectedGuest.value.guest.vmid===guest.vmid){selectedGuest.value=null;guestRrd.value=[];guestRrdError.value='';guestConfig.value={};guestConfigError.value='';snapshots.value=[];snapshotsError.value='';snapshots.value=[];snapshotsError.value='';return}
- selectedGuest.value={node,type,guest};snapshots.value=[];snapshotsError.value='';void loadGuestRrd();void loadGuestConfig();void loadSnapshots()
+ selectedGuest.value={node,type,guest};snapshots.value=[];snapshotsError.value='';backups.value=[];backupStorages.value=[];backupsError.value='';backupMessage.value='';void loadGuestRrd();void loadGuestConfig();void loadSnapshots();void loadBackups()
 }
 async function loadResources(silent=false) {
  if(!selectedServer.value||refreshing.value)return
@@ -186,7 +236,7 @@ async function loadResources(silent=false) {
  } catch(e) { if(!silent)error.value=apiError(e,'Impossible de récupérer les ressources Proxmox.') }
  finally {refreshing.value=false}
 }
-function selectServer(id:string){stopTaskPolling();activeTask.value=null;taskState.value=null;taskLog.value=[];taskError.value='';recentTasks.value=[];tasksError.value='';selectedServer.value=id;resources.value=[];selectedGuest.value=null;guestRrd.value=[];guestRrdError.value='';guestConfig.value={};guestConfigError.value='';snapshots.value=[];snapshotsError.value='';if(id){void loadResources();void loadRecentTasks(id)}}
+function selectServer(id:string){stopTaskPolling();activeTask.value=null;taskState.value=null;taskLog.value=[];taskError.value='';recentTasks.value=[];tasksError.value='';selectedServer.value=id;resources.value=[];selectedGuest.value=null;guestRrd.value=[];guestRrdError.value='';guestConfig.value={};guestConfigError.value='';snapshots.value=[];snapshotsError.value='';backups.value=[];backupStorages.value=[];backupsError.value='';backupMessage.value='';if(id){void loadResources();void loadRecentTasks(id)}}
 function bytes(v?:number){if(v===undefined)return'—';const u=['o','Ko','Mo','Go','To'];let n=v,i=0;while(n>=1024&&i<u.length-1){n/=1024;i++}return n.toFixed(1)+' '+u[i]}
 function percent(v?:number,t?:number){return v!==undefined&&t?Math.min(100,Math.round(v/t*100)):0}
 async function addServer(){error.value='';success.value='';loading.value=true;try{const r=await api.post<{server:Server}>('/proxmox/servers',form.value);servers.value.unshift(r.data.server);form.value={name:'',baseUrl:'https://',username:'root@pam',tokenId:'',tokenSecret:''};showForm.value=false;selectServer(r.data.server.id);success.value='Serveur enregistré. Le secret est chiffré côté serveur.'}catch(e){error.value=apiError(e,'Impossible d’enregistrer ce serveur.')}finally{loading.value=false}}
@@ -265,6 +315,25 @@ onUnmounted(()=>{if(refreshTimer)clearInterval(refreshTimer);stopTaskPolling()})
    <label>Description<input v-model.trim="snapshotDescription" maxlength="255" placeholder="Optionnelle"></label>
    <button class="primary-button" type="submit" :disabled="snapshotActionLoading||!snapshotName.trim()">{{snapshotActionLoading?'Opération…':'Créer un snapshot'}}</button>
   </form>
+ </section>
+ <section class="snapshot-panel backup-panel">
+  <div class="section-heading"><div><p class="eyebrow">RÉTENTION</p><h3>Sauvegardes</h3></div><button class="text-button" :disabled="backupsLoading||backupActionLoading" @click="loadBackups">{{backupsLoading?'Chargement…':'Actualiser'}}</button></div>
+  <p v-if="backupsError" class="notice error-notice">{{backupsError}}</p>
+  <p v-if="backupMessage" class="notice success-notice" role="status">{{backupMessage}}</p>
+  <p v-if="backupsLoading&&!backups.length" class="muted">Chargement des sauvegardes…</p>
+  <p v-else-if="!backups.length" class="muted">Aucune sauvegarde trouvée pour cette machine.</p>
+  <div v-else class="task-history-list">
+   <div v-for="backup in backups" :key="backup.volid" class="task-history-row">
+    <span><strong>{{backup.volid}}</strong><small>{{backup.ctime?new Date(backup.ctime*1000).toLocaleString():'Date inconnue'}} · {{bytes(backup.size)}}<template v-if="backup.notes"> · {{backup.notes}}</template></small></span>
+    <button v-if="auth.user?.role==='admin'" class="text-button" :disabled="backupActionLoading" @click="runBackupAction('restore',backup)">Restaurer vers un nouvel ID</button>
+   </div>
+  </div>
+  <div v-if="auth.user?.role==='admin'" class="snapshot-create">
+   <label>Stockage de sauvegarde<select v-model="backupStorage" :disabled="backupActionLoading||!backupStorages.length"><option v-for="storage in backupStorages" :key="storage.storage" :value="storage.storage">{{storage.storage}}</option></select></label>
+   <button class="primary-button" :disabled="backupActionLoading||!backupStorage" @click="runBackupAction('create')">{{backupActionLoading?'Opération…':'Lancer une sauvegarde'}}</button>
+   <label>ID de destination pour restauration<input v-model.number="restoreTargetVmid" type="number" min="100" max="999999999" step="1"></label>
+   <small class="muted">La restauration crée une nouvelle VM/CT et refuse un ID déjà présent sur le nœud.</small>
+  </div>
  </section>
  <h3>Historique de la machine</h3><p v-if="guestRrdLoading" class="muted">Chargement des métriques…</p><p v-else-if="guestRrdError" class="muted">Historique indisponible : {{guestRrdError}}</p><VChart v-else-if="guestRrd.length" class="resource-chart" :option="chartOption(guestRrd)" autoresize /><p v-else class="muted">Aucune mesure historique disponible pour cette machine sur cette période.</p>
 </div>
