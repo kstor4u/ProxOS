@@ -27,7 +27,7 @@
 
 - [ ] Multi-server overview and resource aggregation
 - [ ] Notifications and configurable alerts
-- [ ] Backup and restore workflows
+- [ ] Backup and restore workflows\n- [x] Proxmox VM/CT snapshot listing, creation, deletion and rollback API with admin authorization, task tracking and audit trail
 - [ ] More detailed storage and network management
 - [ ] Optional HIS adapter for explicitly supported workflows
 - [ ] English localization

@@ -20,7 +20,7 @@ export type ProxmoxGuestType = 'qemu' | 'lxc'
 export interface ProxmoxRrdSample { time: number; cpu?: number; memused?: number; memtotal?: number; netin?: number; netout?: number }
 export interface ProxmoxGuest { vmid: number; name?: string; status: string; cpu?: number; maxcpu?: number; mem?: number; maxmem?: number; disk?: number; maxdisk?: number; uptime?: number }
 export interface ProxmoxTaskStatus { status: 'running' | 'stopped'; exitstatus?: string; type?: string; user?: string; starttime?: number; endtime?: number }
-export interface ProxmoxTaskLogEntry { n: number; t: string }
+export interface ProxmoxTaskLogEntry { n: number; t: string }\nexport interface ProxmoxSnapshot { name: string; snaptime?: number; description?: string; vmstate?: boolean; parent?: string }
 
 export interface ProxmoxNode {
   node: string
@@ -104,7 +104,7 @@ export class ProxmoxClient {
     return payload.data
   }
 
-  private async post<T>(path: string): Promise<T> {
+  private async post<T>(path: string, form?: URLSearchParams): Promise<T> {
     let response: Response
     try {
       response = await this.request(`${this.baseUrl}/api2/json${path}`, {
@@ -137,6 +137,67 @@ export class ProxmoxClient {
       throw new ProxmoxApiError('Identifiant ou action de machine Proxmox invalide.')
     }
     return this.post<string>('/nodes/' + encodeURIComponent(node) + '/' + guestType + '/' + vmid + '/status/' + action)
+  }
+
+  private validateGuestTarget(node: string, guestType: ProxmoxGuestType, vmid: number): void {
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(node) || !Number.isSafeInteger(vmid) || vmid < 100 || !['qemu', 'lxc'].includes(guestType)) {
+      throw new ProxmoxApiError('Identifiant de machine Proxmox invalide.')
+    }
+  }
+
+  private validateSnapshotName(name: string): void {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(name) || name === 'current') {
+      throw new ProxmoxApiError('Nom de snapshot Proxmox invalide.')
+    }
+  }
+
+  getGuestSnapshots(node: string, guestType: ProxmoxGuestType, vmid: number): Promise<ProxmoxSnapshot[]> {
+    this.validateGuestTarget(node, guestType, vmid)
+    return this.get<ProxmoxSnapshot[]>('/nodes/' + encodeURIComponent(node) + '/' + guestType + '/' + vmid + '/snapshot')
+  }
+
+  createGuestSnapshot(node: string, guestType: ProxmoxGuestType, vmid: number, name: string, description?: string): Promise<string> {
+    this.validateGuestTarget(node, guestType, vmid)
+    this.validateSnapshotName(name)
+    if (description !== undefined && (description.length > 255 || /[\r\n]/.test(description))) {
+      throw new ProxmoxApiError('Description de snapshot invalide.')
+    }
+    const form = new URLSearchParams({ snapname: name })
+    if (description) form.set('description', description)
+    return this.post<string>('/nodes/' + encodeURIComponent(node) + '/' + guestType + '/' + vmid + '/snapshot', form)
+  }
+
+  rollbackGuestSnapshot(node: string, guestType: ProxmoxGuestType, vmid: number, name: string): Promise<string> {
+    this.validateGuestTarget(node, guestType, vmid)
+    this.validateSnapshotName(name)
+    return this.post<string>('/nodes/' + encodeURIComponent(node) + '/' + guestType + '/' + vmid + '/snapshot/' + encodeURIComponent(name) + '/rollback')
+  }
+
+  async deleteGuestSnapshot(node: string, guestType: ProxmoxGuestType, vmid: number, name: string): Promise<string> {
+    this.validateGuestTarget(node, guestType, vmid)
+    this.validateSnapshotName(name)
+    let response: Response
+    const path = '/nodes/' + encodeURIComponent(node) + '/' + guestType + '/' + vmid + '/snapshot/' + encodeURIComponent(name)
+    try {
+      response = await this.request(this.baseUrl + '/api2/json' + path, {
+        method: 'DELETE',
+        headers: { Accept: 'application/json', Authorization: this.authorization },
+        signal: AbortSignal.timeout(this.timeoutMs),
+        redirect: 'error',
+      })
+    } catch (error) {
+      if (error instanceof Error && error.name === 'TimeoutError') throw new ProxmoxApiError('Le serveur Proxmox ne répond pas dans le délai imparti.')
+      throw new ProxmoxApiError('Connexion au serveur Proxmox impossible.')
+    }
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) throw new ProxmoxApiError('Authentification refusée ou permissions API insuffisantes.', response.status)
+      throw new ProxmoxApiError(`Erreur renvoyée par Proxmox (HTTP ${response.status}).`, response.status)
+    }
+    let payload: { data?: string }
+    try { payload = await response.json() as { data?: string } }
+    catch { throw new ProxmoxApiError('Réponse JSON Proxmox invalide.') }
+    if (typeof payload.data !== 'string') throw new ProxmoxApiError('La réponse Proxmox ne contient pas de données.')
+    return payload.data
   }
 
   getTaskStatus(node: string, upid: string): Promise<ProxmoxTaskStatus> {
