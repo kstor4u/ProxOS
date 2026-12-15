@@ -8,6 +8,9 @@ import { getSocketUserId } from './socket/auth.js'
 const httpServer = createServer(app)
 const io = new Server(httpServer, {
   cors: { origin: env.FRONTEND_ORIGIN, credentials: true },
+  allowRequest: (request, callback) => {
+    callback(null, request.headers.origin === env.FRONTEND_ORIGIN)
+  },
 })
 
 // Reuse the exact Express session middleware and MongoDB session store.
