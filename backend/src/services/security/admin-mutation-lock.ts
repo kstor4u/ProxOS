@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import mongoose from 'mongoose'
 
-const LOCK_ID = 'admin-mutations'
+const LOCK_ID = new mongoose.Types.ObjectId('000000000000000000000001')
 const LOCK_LEASE_MS = 5 *  60 * 1000
 const LOCK_WAIT_MS = 10 * 1000
 
