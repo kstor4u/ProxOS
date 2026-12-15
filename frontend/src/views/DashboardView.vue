@@ -17,7 +17,7 @@ interface StorageInfo { storage: string; type?: string; active?: number; enabled
 interface RrdSample { time: number; cpu?: number; memused?: number; memtotal?: number; netin?: number; netout?: number }
 interface TaskLogEntry { n: number; t: string }
 interface TrackedTask { serverId: string; taskId: string; node: string; vmid: number; action: string; guestType?: 'qemu'|'lxc'; status?: 'running'|'stopped'|'unknown'; exitStatus?: string; startedAt?: string; finishedAt?: string; createdAt?: string }
-interface TaskState { status: 'running' | 'stopped'; exitstatus?: string; startedAt?: string; finishedAt?: string }
+interface TaskState { status: 'running' | 'stopped' | 'unknown'; exitstatus?: string; startedAt?: string; finishedAt?: string }
 interface ResourceNode { node: string; status: string; maxcpu?: number; details?: { cpu?: number; uptime?: number; memory?: { used?: number; total?: number } }; qemu: GuestInfo[]; lxc: GuestInfo[]; storage: StorageInfo[]; rrd: RrdSample[]; rrdError?: string }
 interface NodeInfo { node: string; status: string; maxcpu?: number }
 const auth=useAuthStore(),router=useRouter()
