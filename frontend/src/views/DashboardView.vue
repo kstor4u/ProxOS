@@ -25,6 +25,7 @@ const guestRrd=ref<RrdSample[]>([]),guestRrdError=ref(''),guestRrdLoading=ref(fa
 const guestConfig=ref<Record<string,string|number|boolean>>({}),guestConfigError=ref(''),guestConfigLoading=ref(false)
 const timeframe=ref<'hour'|'day'|'week'|'month'|'year'>('hour')
 const showForm=ref(false),loading=ref(false),testing=ref(false),error=ref(''),success=ref('')
+const guestActionLoading=ref(false),guestActionMessage=ref('')
 let refreshTimer: ReturnType<typeof setInterval> | undefined
 const form=ref({name:'',baseUrl:'https://',username:'root@pam',tokenId:'',tokenSecret:''})
 function chartOption(samples:RrdSample[]) {
@@ -58,6 +59,21 @@ async function loadGuestConfig(){
  } finally {
   if(selectedServer.value===serverId&&selectedGuest.value?.node===guest.node&&selectedGuest.value.guest.vmid===guest.guest.vmid&&selectedGuest.value.type===guest.type)guestConfigLoading.value=false
  }
+}
+async function runGuestAction(action:'start'|'shutdown'|'reboot'){
+ if(!selectedServer.value||!selectedGuest.value||auth.user?.role!=='admin'||guestActionLoading.value)return
+ const guest=selectedGuest.value
+ const label=guest.guest.name||(guest.type==='qemu'?'VM ':'CT ')+guest.guest.vmid
+ const prompts={start:'Démarrer',shutdown:'Arrêter proprement',reboot:'Redémarrer'}
+ if(!window.confirm(prompts[action]+' '+label+' ?'))return
+ guestActionLoading.value=true;guestActionMessage.value='';error.value=''
+ try{
+  const path='/proxmox/servers/'+selectedServer.value+'/guests/'+encodeURIComponent(guest.node)+'/'+guest.type+'/'+guest.guest.vmid+'/actions'
+  const r=await api.post<{accepted:boolean;taskId:string;action:string}>(path,{action})
+  guestActionMessage.value=prompts[action]+' demandé. Tâche Proxmox : '+r.data.taskId
+  await loadResources()
+ }catch(e){error.value=apiError(e,'Action Proxmox impossible. Vérifie les permissions du token API.')}
+ finally{guestActionLoading.value=false}
 }
 function configLabel(key:string){return key.replace(/(\d+)/g,' $1').replace(/^./,letter=>letter.toUpperCase())}
 function toggleGuest(node:string,type:'qemu'|'lxc',guest:GuestInfo){
@@ -107,6 +123,12 @@ onUnmounted(()=>{if(refreshTimer)clearInterval(refreshTimer)})
 <div v-if="selectedGuest?.node===node.node" class="chart-panel guest-detail-panel">
  <div class="section-heading"><div><p class="eyebrow">DÉTAIL DE LA MACHINE</p><h3>{{selectedGuest.guest.name||((selectedGuest.type==='qemu'?'VM ':'CT ')+selectedGuest.guest.vmid)}}</h3></div><button class="text-button" @click="selectedGuest=null;guestRrd=[];guestRrdError='';guestConfig={};guestConfigError=''">Fermer</button></div>
  <div class="usage-grid"><div class="usage-card"><div><span>État</span><strong>{{selectedGuest.guest.status}}</strong></div></div><div class="usage-card"><div><span>Mémoire</span><strong>{{bytes(selectedGuest.guest.mem)}} / {{bytes(selectedGuest.guest.maxmem)}}</strong></div></div><div class="usage-card"><div><span>CPU alloué</span><strong>{{selectedGuest.guest.maxcpu??'—'}}</strong></div></div><div class="usage-card"><div><span>Disque</span><strong>{{bytes(selectedGuest.guest.disk)}} / {{bytes(selectedGuest.guest.maxdisk)}}</strong></div></div></div>
+ <div v-if="auth.user?.role==='admin'" class="guest-actions">
+  <button v-if="selectedGuest.guest.status!=='running'" class="primary-button" :disabled="guestActionLoading" @click="runGuestAction('start')">{{guestActionLoading?'Envoi…':'Démarrer'}}</button>
+  <button v-if="selectedGuest.guest.status==='running'" class="text-button" :disabled="guestActionLoading" @click="runGuestAction('shutdown')">{{guestActionLoading?'Envoi…':'Arrêter proprement'}}</button>
+  <button v-if="selectedGuest.guest.status==='running'" class="text-button" :disabled="guestActionLoading" @click="runGuestAction('reboot')">{{guestActionLoading?'Envoi…':'Redémarrer'}}</button>
+ </div>
+ <p v-if="guestActionMessage" class="notice success-notice" role="status">{{guestActionMessage}}</p>
  <h3>Configuration</h3>
  <p v-if="guestConfigLoading" class="muted">Chargement de la configuration…</p>
  <p v-else-if="guestConfigError" class="muted">Configuration indisponible : {{guestConfigError}}</p>
