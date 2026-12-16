@@ -81,20 +81,20 @@ export async function collectNodeOverview(
     if (qemuResult.status === 'fulfilled' && qemuCount === undefined) messages.push('Inventaire QEMU invalide.')
     if (lxcResult.status === 'fulfilled' && lxcCount === undefined) messages.push('Inventaire LXC invalide.')
     const memory = details?.memory
-    const memoryUsed = typeof memory?.used === 'number' && Number.isFinite(memory.used) && memory.used >= 0
-      ? memory.used
-      : undefined
-    const memoryTotal = typeof memory?.total === 'number' && Number.isFinite(memory.total) && memory.total > 0
-      ? memory.total
-      : undefined
-    if (details && (memoryUsed === undefined || memoryTotal === undefined)) messages.push('Mémoire indisponible.')
-    const cpuUsage = typeof details?.cpu === 'number' && Number.isFinite(details.cpu) && details.cpu >= 0
+    const memoryPairValid = typeof memory?.used === 'number' && Number.isFinite(memory.used) && memory.used >= 0 &&
+      typeof memory.total === 'number' && Number.isFinite(memory.total) && memory.total > 0 && memory.used <= memory.total
+    const memoryUsed = memoryPairValid ? memory!.used : undefined
+    const memoryTotal = memoryPairValid ? memory!.total : undefined
+    if (details && !memoryPairValid) messages.push('Mémoire indisponible.')
+    const cpuUsage = typeof details?.cpu === 'number' && Number.isFinite(details.cpu) && details.cpu >= 0 && details.cpu <= 1
       ? details.cpu
       : undefined
     if (details && cpuUsage === undefined) messages.push('CPU indisponible.')
-    const status: OverviewNode['status'] = messages.length === 0
-      ? node.status === 'online' ? 'online' : node.status === 'offline' ? 'offline' : 'unknown'
-      : failedRequests.length === 3 ? 'offline' : 'partial'
+    const status: OverviewNode['status'] = node.status === 'offline'
+      ? 'offline'
+      : messages.length > 0
+        ? 'partial'
+        : node.status === 'online' ? 'online' : 'unknown'
 
     return {
       node: node.node,

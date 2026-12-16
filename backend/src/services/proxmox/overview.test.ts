@@ -75,15 +75,44 @@ describe('Proxmox multi-server overview helpers', () => {
 
   it('marks malformed but successful metric responses as partial rather than offline', async () => {
     const client = {
-      getNodeStatus: async () => ({ cpu: Number.NaN, memory: { used: -1, total: 0 } }),
+      getNodeStatus: async () => ({ cpu: 1.5, memory: { used: 9, total: 8 } }),
       getNodeQemu: async () => [],
       getNodeLxc: async () => [],
     }
     const nodes = await collectNodeOverview(client, [{ node: 'pve-1', status: 'online' }])
 
     expect(nodes[0]).toMatchObject({ status: 'partial' })
+    expect(nodes[0]?.cpuUsage).toBeUndefined()
+    expect(nodes[0]?.memoryUsed).toBeUndefined()
+    expect(nodes[0]?.memoryTotal).toBeUndefined()
     expect(nodes[0]?.error).toContain('CPU indisponible.')
     expect(nodes[0]?.error).toContain('Mémoire indisponible.')
+  })
+
+  it('does not call an upstream-online node offline when metric requests fail', async () => {
+    const client = {
+      getNodeStatus: async () => { throw new Error('denied') },
+      getNodeQemu: async () => { throw new Error('denied') },
+      getNodeLxc: async () => { throw new Error('denied') },
+    }
+    const nodes = await collectNodeOverview(client, [{ node: 'pve-1', status: 'online' }])
+
+    expect(nodes).toMatchObject([{ node: 'pve-1', status: 'partial' }])
+    expect(summarizeOverviewServer({ id: 'server-1', name: 'Lab', baseUrl: 'https://192.0.2.1:8006', nodes }))
+      .toMatchObject({ status: 'partial', onlineNodeCount: 0 })
+  })
+
+  it('preserves an upstream-offline node status when its metric requests fail', async () => {
+    const client = {
+      getNodeStatus: async () => { throw new Error('unreachable') },
+      getNodeQemu: async () => { throw new Error('unreachable') },
+      getNodeLxc: async () => { throw new Error('unreachable') },
+    }
+    const nodes = await collectNodeOverview(client, [{ node: 'pve-1', status: 'offline' }])
+
+    expect(nodes).toMatchObject([{ node: 'pve-1', status: 'offline' }])
+    expect(summarizeOverviewServer({ id: 'server-1', name: 'Lab', baseUrl: 'https://192.0.2.1:8006', nodes }))
+      .toMatchObject({ status: 'offline', onlineNodeCount: 0 })
   })
 
   it.each([null, undefined, 'invalid', 42, []])('marks a fulfilled but non-object node status (%s) as partial', async (value) => {
