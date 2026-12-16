@@ -68,6 +68,8 @@ The overlay grants only the backend a read-only mount of the dedicated runtime d
 
 The agent code reads only an explicit NetworkManager property allowlist and has a five-second whole-snapshot timeout and a 48 KiB response bound. This is not a D-Bus sandbox: the service account's actual D-Bus/Polkit rights remain those configured by the host. Review those rights on the supported Linux/NetworkManager matrix before enabling the agent; this first tranche does not install a custom D-Bus or Polkit policy.
 
+Before enabling this optional overlay on any host profile, complete the [disposable Linux VM validation procedure](../docs/HOST_NETWORK_VM_VALIDATION.md). It checks exact OS/systemd/NetworkManager and container versions, effective D-Bus/Polkit permissions, host/container UID/GID and socket access (including rootless/user-namespace modes), request rejection, and unchanged network state. The support matrix remains pending until a human records a GO for the exact tested tuple. Do not start Wi-Fi scanning or any write feature before that validation and a separate review.
+
 This is a read-only first step, not approval for network changes. Wi-Fi scanning/configuration, captive-portal interaction, VPNs and rollback transactions remain separate future work and require their own reviews and tests in a disposable Linux VM.
 
 ## Backups and recovery

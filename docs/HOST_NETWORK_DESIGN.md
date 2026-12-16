@@ -65,6 +65,8 @@ The first read-only tranche is acceptable only when all of the following are tru
 
 Passing CI proves the simulated protocol and container configuration, not compatibility with every real Linux distribution. Before enabling the optional overlay on a production host, a human operator must validate the exact NetworkManager version and effective D-Bus/Polkit permissions, socket owner/group/mode, read-only bind-mount connectivity and recovery access on a disposable Linux VM or isolated host.
 
+The reproducible operator procedure, command list, support-matrix evidence fields, non-mutation checks, and GO/NO-GO gates are maintained in [HOST_NETWORK_VM_VALIDATION.md](./HOST_NETWORK_VM_VALIDATION.md). Until a human records a GO for an exact tested OS/systemd/NetworkManager/Docker tuple, the optional overlay must remain disabled. This gate also blocks Wi-Fi scanning and all later host-network functionality; CI success is not a substitute for the VM evidence.
+
 ## Verification gates
 
 - Unit and integration tests verify the controls relevant to each delivered stage. Stage 1 uses a fake NetworkManager/D-Bus client and exercises the real Express session, persisted-role middleware and CSRF middleware with mocked persistence. It has request/response bounds and agent connection limits, but no host-network write route, audit event or mutation rate limiter; any future mutation stage must add those controls and tests before release.
