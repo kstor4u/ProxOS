@@ -14,9 +14,9 @@ The browser must never receive Proxmox API credentials and must never call a Pro
 - `workers`: bounded background jobs for long-running operations.
 - `telegram`: optional long-polling bot adapter with ProxOS account mapping and role-checked commands.
 
-## Proposed host network boundary
+## Host network boundary
 
-The host Wi-Fi, captive portal and VPN feature is not implemented. Its proposed architecture is a separate, unprivileged systemd agent on the Linux ProxOS host, connected to the Express API through a narrowly mounted Unix socket. The design and phased delivery gates are documented in [Host network management](HOST_NETWORK_DESIGN.md). No host network access should be added to the existing containers before that design is reviewed.
+The first implementation is limited to read-only interface and NetworkManager connectivity diagnostics. A separate, unprivileged systemd agent on the Linux ProxOS host connects to the Express API through an optional read-only Unix-socket mount. The frontend and backend expose the result to administrators only. Wi-Fi scanning or changes, captive portal interaction, VPNs and routes are not implemented. The security boundaries and phased delivery gates are documented in [Host network management](HOST_NETWORK_DESIGN.md).
 
 ## Data
 
