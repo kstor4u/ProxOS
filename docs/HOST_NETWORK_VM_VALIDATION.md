@@ -55,12 +55,13 @@ systemctl start proxos-host-agent.service
 systemctl show proxos-host-agent.service -p User -p Group -p SupplementaryGroups -p CapabilityBoundingSet -p AmbientCapabilities -p NoNewPrivileges
 AGENT_PID="$(systemctl show -p MainPID --value proxos-host-agent.service)"
 ps -o pid,euid,egid,groups,comm -p "$AGENT_PID"
+grep -E '^Cap(Inh|Prm|Eff|Bnd|Amb):' "/proc/$AGENT_PID/status"
 stat -Lc '%A %a %U:%G %u:%g %n' /run/proxos-network-agent /run/proxos-network-agent/agent.sock
 namei -l /run/proxos-network-agent/agent.sock
 getcap "$(command -v node)" 2>/dev/null || true
 ```
 
-Expected: service process EUID/EGID equal the dedicated account/group, no Linux capabilities, runtime directory owned by the agent account/group with mode `0750`, socket owned by the same account/group with mode `0660`, and no unexpected path component granting other users traversal or write access. Record numeric UID/GID and modes. The group write bit on the socket permits connection; it does not grant filesystem write access to the read-only container mount.
+Expected: service process EUID/EGID equal the dedicated account/group; every capability value in `/proc/$AGENT_PID/status` is `0000000000000000`; runtime directory is owned by the agent account/group with mode `0750`; socket is owned by the same account/group with mode `0660`; and no unexpected path component grants other users traversal or write access. Record numeric UID/GID and modes. The group write bit on the socket permits connection; it does not grant filesystem write access to the read-only container mount.
 
 ## 2. Verify actual D-Bus and Polkit authorization
 
@@ -139,7 +140,15 @@ for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
 '
 ```
 
-Expected: each non-GET method returns `405`; unsupported GET paths return `404`; requests with a body or transfer-encoding return `400`. These checks validate rejection at the agent boundary, not the underlying OS policy. Inspect the installed source/build and tests to confirm there are no write routes or NetworkManager write method calls. Do not create a “negative” test by trying real profile activation/deletion, Wi-Fi scanning, or route changes.
+Expected: each non-GET method returns `405`; unsupported GET paths return `404`; requests with a body or transfer-encoding return `400`. For the additional safe rejection cases, use the same socket-only probe and substitute each exact request line below; each should return the listed status:
+
+```text
+GET /v1/unknown HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n  -> 404
+GET /v1/status HTTP/1.1\r\nHost: local\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}  -> 400
+GET /v1/status HTTP/1.1\r\nHost: local\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n2\r\n{}\r\n0\r\n\r\n  -> 400
+```
+
+These checks validate rejection at the agent boundary, not the underlying OS policy. Inspect the installed source/build and tests to confirm there are no write routes or NetworkManager write method calls. Do not create a “negative” test by trying real profile activation/deletion, Wi-Fi scanning, or route changes.
 
 ## 5. Confirm no network mutation occurred
 

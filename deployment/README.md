@@ -37,7 +37,7 @@ The UI is available to a reverse proxy on `127.0.0.1:8080`. Configure that proxy
 
 The host network agent is optional and disabled by default. This first tranche supports only Linux hosts with systemd and NetworkManager. It reads interface state, NetworkManager connectivity and assigned IP addresses; it cannot scan Wi-Fi, edit profiles, change routes, start VPNs or authenticate captive portals. The UI shows the result only to administrators. On unsupported platforms or if NetworkManager/the agent is unavailable, the endpoint reports a bounded unavailable status.
 
-The agent runs outside Docker as the dedicated unprivileged `proxos-net-agent` service account, using the system D-Bus socket to read NetworkManager status and device properties. It has no Linux capabilities, no shell command interface, and no write access to network configuration. Install Node.js 22.12 or newer on the host. Build the package and install its runtime files:
+The agent runs outside Docker as the dedicated unprivileged `proxos-net-agent` service account, using the system D-Bus socket to read NetworkManager status and device properties. Its implemented protocol issues only the documented read calls and has no shell or network-write endpoint. This is not an OS-enforced D-Bus/Polkit restriction: effective rights come from the host policy and must be inspected as described below. Install Node.js 22.12 or newer on the host. Build the package and install its runtime files:
 
 ```bash
 cd host-agent
