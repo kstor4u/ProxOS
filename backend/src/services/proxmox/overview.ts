@@ -20,7 +20,7 @@ export interface OverviewServer {
   onlineNodeCount: number
   qemuCount: number | null
   lxcCount: number | null
-  cpuCores: number
+  cpuCores: number | null
   cpuUsagePercent: number | null
   memoryUsed: number | null
   memoryTotal: number | null
@@ -100,7 +100,7 @@ export async function collectNodeOverview(
       node: node.node,
       status,
       ...(cpuUsage !== undefined ? { cpuUsage } : {}),
-      ...(typeof node.maxcpu === 'number' && Number.isFinite(node.maxcpu) && node.maxcpu > 0 ? { maxCpu: node.maxcpu } : {}),
+      ...(typeof node.maxcpu === 'number' && Number.isSafeInteger(node.maxcpu) && node.maxcpu > 0 ? { maxCpu: node.maxcpu } : {}),
       ...(memoryUsed !== undefined ? { memoryUsed } : {}),
       ...(memoryTotal !== undefined ? { memoryTotal } : {}),
       ...(qemuCount !== undefined ? { qemuCount } : {}),
@@ -131,16 +131,17 @@ export function summarizeOverviewServer(input: {
   )
   const cpuNodes = nodes.filter((node) =>
     typeof node.cpuUsage === 'number' && Number.isFinite(node.cpuUsage) &&
-    typeof node.maxCpu === 'number' && Number.isFinite(node.maxCpu) && node.maxCpu > 0,
+    typeof node.maxCpu === 'number' && Number.isSafeInteger(node.maxCpu) && node.maxCpu > 0,
+  )
+  const cpuCoreNodes = nodes.filter((node) =>
+    typeof node.maxCpu === 'number' && Number.isSafeInteger(node.maxCpu) && node.maxCpu > 0,
   )
   const failedNodes = nodes.filter((node) => node.error)
   const status: OverviewServer['status'] = input.error
     ? 'offline'
     : nodes.length === 0 || failedNodes.length === 0 && nodes.every((node) => node.status === 'online')
       ? 'online'
-      : nodes.every((node) => node.status === 'offline')
-        ? 'offline'
-        : 'partial'
+      : 'partial'
   const memoryComplete = memoryNodes.length === nodes.length && nodes.length > 0
   const cpuComplete = cpuNodes.length === nodes.length && nodes.length > 0
 
@@ -154,7 +155,9 @@ export function summarizeOverviewServer(input: {
     onlineNodeCount: nodes.filter((node) => node.status === 'online').length,
     qemuCount: !input.error && qemuCounts.every((count) => typeof count === 'number') ? qemuCounts.reduce<number>((total, count) => total + count!, 0) : null,
     lxcCount: !input.error && lxcCounts.every((count) => typeof count === 'number') ? lxcCounts.reduce<number>((total, count) => total + count!, 0) : null,
-    cpuCores: nodes.reduce((total, node) => total + (node.maxCpu ?? 0), 0),
+    cpuCores: nodes.length > 0 && cpuCoreNodes.length === nodes.length
+      ? cpuCoreNodes.reduce((total, node) => total + node.maxCpu!, 0)
+      : null,
     cpuUsagePercent: cpuComplete
       ? cpuNodes.reduce((total, node) => total + node.cpuUsage! * node.maxCpu!, 0) /
         cpuNodes.reduce((total, node) => total + node.maxCpu!, 0) * 100

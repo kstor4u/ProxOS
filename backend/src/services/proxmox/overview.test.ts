@@ -44,6 +44,26 @@ describe('Proxmox multi-server overview helpers', () => {
     })).toMatchObject({ status: 'offline', nodeCount: 0, qemuCount: null, lxcCount: null, cpuUsagePercent: null, memoryUsed: null, memoryTotal: null })
   })
 
+  it('keeps a reachable Proxmox server partial when all its nodes are offline', () => {
+    const summary = summarizeOverviewServer({
+      id: 'server-1', name: 'Lab', baseUrl: 'https://192.0.2.1:8006',
+      nodes: [{ node: 'pve-1', status: 'offline', error: 'Nœud indisponible.' }],
+    })
+
+    expect(summary.status).toBe('partial')
+    expect(summary.nodes[0]?.status).toBe('offline')
+  })
+
+  it('does not aggregate missing node CPU capacity as zero cores', () => {
+    const summary = summarizeOverviewServer({
+      id: 'server-1', name: 'Lab', baseUrl: 'https://192.0.2.1:8006',
+      nodes: [{ node: 'pve-1', status: 'online', cpuUsage: 0.25, qemuCount: 0, lxcCount: 0 }],
+    })
+
+    expect(summary.cpuCores).toBeNull()
+    expect(summary.cpuUsagePercent).toBeNull()
+  })
+
   it('keeps healthy node metrics when one Proxmox node endpoint fails', async () => {
     const client = {
       getNodeStatus: async () => ({ cpu: 0.25, memory: { used: 2, total: 8 } }),
@@ -102,7 +122,7 @@ describe('Proxmox multi-server overview helpers', () => {
       .toMatchObject({ status: 'partial', onlineNodeCount: 0 })
   })
 
-  it('preserves an upstream-offline node status when its metric requests fail', async () => {
+  it('preserves an upstream-offline node while the reachable server remains partial', async () => {
     const client = {
       getNodeStatus: async () => { throw new Error('unreachable') },
       getNodeQemu: async () => { throw new Error('unreachable') },
@@ -112,7 +132,7 @@ describe('Proxmox multi-server overview helpers', () => {
 
     expect(nodes).toMatchObject([{ node: 'pve-1', status: 'offline' }])
     expect(summarizeOverviewServer({ id: 'server-1', name: 'Lab', baseUrl: 'https://192.0.2.1:8006', nodes }))
-      .toMatchObject({ status: 'offline', onlineNodeCount: 0 })
+      .toMatchObject({ status: 'partial', onlineNodeCount: 0 })
   })
 
   it.each([null, undefined, 'invalid', 42, []])('marks a fulfilled but non-object node status (%s) as partial', async (value) => {

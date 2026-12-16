@@ -25,7 +25,7 @@ interface TaskState { status: 'running' | 'stopped' | 'unknown'; exitstatus?: st
 interface ResourceNode { node: string; status: string; maxcpu?: number; details?: { cpu?: number; uptime?: number; memory?: { used?: number; total?: number } }; qemu: GuestInfo[]; lxc: GuestInfo[]; storage: StorageInfo[]; rrd: RrdSample[]; rrdError?: string }
 interface NodeInfo { node: string; status: string; maxcpu?: number }
 interface OverviewNode { node: string; status: 'online'|'offline'|'partial'|'unknown'; cpuUsage?: number; maxCpu?: number; memoryUsed?: number; memoryTotal?: number; qemuCount?: number; lxcCount?: number; error?: string }
-interface OverviewServer { id: string; name: string; baseUrl: string; status: 'online'|'offline'|'partial'; nodes: OverviewNode[]; nodeCount: number; onlineNodeCount: number; qemuCount: number|null; lxcCount: number|null; cpuCores: number; cpuUsagePercent: number|null; memoryUsed: number|null; memoryTotal: number|null; error?: string }
+interface OverviewServer { id: string; name: string; baseUrl: string; status: 'online'|'offline'|'partial'; nodes: OverviewNode[]; nodeCount: number; onlineNodeCount: number; qemuCount: number|null; lxcCount: number|null; cpuCores: number|null; cpuUsagePercent: number|null; memoryUsed: number|null; memoryTotal: number|null; error?: string }
 const auth=useAuthStore(),router=useRouter()
 const servers=ref<Server[]>([]),selectedServer=ref(''),nodes=ref<NodeInfo[]>([]),resources=ref<ResourceNode[]>([])
 const overviewServers=ref<OverviewServer[]>([]),overviewLoading=ref(false),overviewError=ref(''),overviewFetchedAt=ref('')
@@ -414,7 +414,7 @@ onUnmounted(()=>{if(refreshTimer)clearInterval(refreshTimer);if(overviewRefreshT
     <div><span>Nœuds</span><strong>{{server.onlineNodeCount}} / {{server.nodeCount}}</strong></div>
     <div><span>VM QEMU</span><strong>{{overviewGuestCount(server.qemuCount)}}</strong></div>
     <div><span>Conteneurs LXC</span><strong>{{overviewGuestCount(server.lxcCount)}}</strong></div>
-    <div><span>CPU</span><strong>{{overviewPercent(server.cpuUsagePercent)}}</strong><small>{{server.cpuCores}} vCPU</small></div>
+    <div><span>CPU</span><strong>{{overviewPercent(server.cpuUsagePercent)}}</strong><small>{{overviewGuestCount(server.cpuCores)}} vCPU</small></div>
     <div><span>Mémoire</span><strong>{{overviewPercent(server.memoryUsed!==null&&server.memoryTotal?server.memoryUsed/server.memoryTotal*100:null)}}</strong><small>{{overviewMemory(server.memoryUsed,server.memoryTotal)}}</small></div>
    </div>
    <ul class="overview-node-list">
