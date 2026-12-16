@@ -2,6 +2,8 @@
 
 **Status:** required human validation procedure for the read-only diagnostics in PR #6. It is not approval to enable host management or to run network-changing operations. Run only on a disposable Linux VM with a console/snapshot recovery path; never use a developer workstation or a production ProxOS host.
 
+Run repository-relative commands from a disposable checkout of the exact PR/release under test. Never capture raw Compose configuration: it may contain resolved environment values. The inspection command below filters output to group and mount metadata only.
+
 ## Safety rules
 
 - Take a VM snapshot and confirm console access before installing the agent. Use an isolated test network with no production routes or credentials.
@@ -91,7 +93,8 @@ First record the host numeric group and set the Compose variable. Inspect the re
 ```sh
 getent group proxos-net-agent
 export PROXOS_NETWORK_AGENT_GID="$(getent group proxos-net-agent | cut -d: -f3)"
-docker compose -f deployment/docker-compose.yml -f deployment/docker-compose.host-network.yml config
+docker compose -f deployment/docker-compose.yml -f deployment/docker-compose.host-network.yml config --format json \
+  | jq '{services: (.services | with_entries(.value |= {group_add, volumes}))}'
 docker compose -f deployment/docker-compose.yml -f deployment/docker-compose.host-network.yml up -d --build
 BACKEND_ID="$(docker compose ps -q backend)"
 docker inspect --format '{{json .HostConfig.GroupAdd}} {{json .Mounts}}' "$BACKEND_ID"
